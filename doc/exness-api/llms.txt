@@ -1,0 +1,190 @@
+# Exness API Developer Portal
+
+> Exness developer documentation for signed Trading, Accounts, Partnership and Payments APIs, and the Exness MCP integration for AI assistants.
+
+Use the Authentication section for credentials and signing. Choose the product guide for implementation workflows and the reference for the API contract. Follow the links below for current documentation.
+
+## Getting started
+
+- [Exness API overview](https://www.exness-api.com/): Start here for product selection, prerequisites and the path to a first signed request.
+- [Full documentation snapshot (llms-full.txt)](https://www.exness-api.com/llms-full.txt): The 19 November 2026 snapshot with an Accounts integration guide and links to the Account API contract.
+
+## Authentication
+
+- [API Key & Host Setup](https://www.exness-api.com/authentication/api-key-and-host-setup): Set up an Ed25519 signing key, scopes, account access and product hosts.
+- [Authentication](https://www.exness-api.com/authentication/request-signing): Build signed EXN headers, hash the exact request body and preserve the transmitted query string.
+
+## Trading
+
+- [Trading API overview](https://www.exness-api.com/trading/get-started): Check Trading eligibility and choose an account, market-data or execution workflow.
+- [Access Point / Host Discovery](https://www.exness-api.com/trading/get-started/access-point-host-discovery): Resolve and cache a trading account’s Access Point using a signed request to the Gateway.
+- [Send Your First Request](https://www.exness-api.com/trading/get-started/send-first-request): Confirm host, signing and account access with a read-only account configuration request.
+- [Recommended Integration Flow](https://www.exness-api.com/trading/get-started/recommended-integration-flow): Sequence discovery, account configuration, effective limits, streams and execution recovery.
+- [Place Your First Trade](https://www.exness-api.com/trading/get-started/place-first-trade): Submit a signed trading operation and reconcile its ACK with the final result.
+- [Subscribe To WebSocket Events](https://www.exness-api.com/trading/get-started/subscribe-to-websocket-events): Open signed tick and account-event streams and restore subscriptions after reconnecting.
+- [Core Concepts](https://www.exness-api.com/trading/core-concepts): Understand accounts, instruments, orders, positions, deals and margin-related state.
+- [Guides Overview](https://www.exness-api.com/trading/guides): Find Trading guidance on runtime semantics, formulas, configuration, examples and errors.
+- [API Configuration and Limits](https://www.exness-api.com/trading/guides/api-configuration-and-limits): Read effective REST and WebSocket budgets and operation-specific request constraints.
+- [Runtime Semantics](https://www.exness-api.com/trading/guides/runtime-semantics): Implement async execution, cursor history, idempotent writes, snapshots and stream recovery.
+- [Formulas & Calculations](https://www.exness-api.com/trading/guides/formulas-calculations): Apply published equity, floating PnL, used-margin and currency-conversion formulas.
+- [Code Examples](https://www.exness-api.com/trading/guides/code-examples): Find runnable discovery and account-read examples plus trading and WebSocket patterns.
+- [Troubleshooting Your API Requests](https://www.exness-api.com/trading/guides/troubleshooting): Diagnose signing, rate limits, market restrictions and asynchronous execution failures.
+- [Releases](https://www.exness-api.com/trading/changelog/releases): Check Trading release notes.
+- [Breaking Changes](https://www.exness-api.com/trading/changelog/breaking-changes): Check Trading migrations.
+- [Deprecations](https://www.exness-api.com/trading/changelog/deprecations): Check Trading deprecations and scheduled removals.
+
+## Accounts
+
+- [Recommended Integration Flow](https://www.exness-api.com/accounts/get-started#recommended-integration-flow): Create a key with Trading Full Access for the account, sign the request and send it directly to the HTTPS host from the DNS widget in Key Management.
+- [Send Your First Request](https://www.exness-api.com/accounts/guides/account-settings#send-your-first-request): Send a signed settings update and check for HTTP 200.
+- [Trial Account Deposits](https://www.exness-api.com/accounts/guides/trial-deposits): Fund your own trial account and retry an uncertain deposit with the original idempotency key.
+- [Accounts Troubleshooting](https://www.exness-api.com/accounts/guides/troubleshooting): Diagnose settings errors, rate limits and unknown outcomes.
+
+## Partnership
+
+- [Partnership API overview](https://www.exness-api.com/partnership/get-started): Set up a signed integration for partner links, campaigns, reports and rebates.
+- [Send Your First Request](https://www.exness-api.com/partnership/get-started/send-first-request): Verify Partnership credentials by reading the default referral link.
+- [Recommended Integration Flow](https://www.exness-api.com/partnership/get-started/recommended-integration-flow): Select scopes, store returned identifiers and reconcile reports and uncertain writes.
+- [Core Concepts](https://www.exness-api.com/partnership/core-concepts): Distinguish client and account attribution, rewards, rebates, referral agents and partner tiers.
+- [Guides Overview](https://www.exness-api.com/partnership/guides): Find Partnership workflow guides, error handling and the OpenAPI download.
+- [Partner Links and Attribution](https://www.exness-api.com/partnership/guides/partner-profile-links): Read partner links, check client affiliation and create custom partner codes.
+- [Campaigns](https://www.exness-api.com/partnership/guides/campaigns): Create campaigns and tracking links, inspect returned identifiers and update campaign metadata.
+- [Reports](https://www.exness-api.com/partnership/guides/reports): Choose the report, query syntax and pagination for client, reward, conversion and performance data.
+- [Rebates](https://www.exness-api.com/partnership/guides/autorebates): Configure groups, clients and rules and reconcile rebate batches, rows and payments.
+- [Referral Agents](https://www.exness-api.com/partnership/guides/referral-agents): Manage master partner referral-agent links and interpret the returned terms.
+- [Partner Tiers and Progress Rewards](https://www.exness-api.com/partnership/guides/partner-tiers): Read tier qualification, lot-commission matrices and progress-reward detail.
+- [API Configuration and Limits](https://www.exness-api.com/partnership/guides/api-configuration-and-limits): Plan shared and operation-specific rates, date ranges and page sizes.
+- [Code Examples](https://www.exness-api.com/partnership/guides/code-examples): Run the Node.js signed read and parse both Partnership error envelopes.
+- [Troubleshooting Your API Requests](https://www.exness-api.com/partnership/guides/troubleshooting): Handle numeric and string-code errors and recover safely from uncertain writes.
+- [Releases](https://www.exness-api.com/partnership/changelog/releases): Check Partnership release notes.
+- [Breaking Changes](https://www.exness-api.com/partnership/changelog/breaking-changes): Check the conversion-report ordering requirement and other migrations.
+- [Deprecations](https://www.exness-api.com/partnership/changelog/deprecations): Check Partnership deprecations and scheduled removals.
+
+## Payments
+
+- [Payments API overview](https://www.exness-api.com/payments/get-started): Choose transfer access and verify your provisioned Payments host with a balance read.
+- [Send Your First Request](https://www.exness-api.com/payments/get-started/send-first-request): Send a signed balance request to validate Payments credentials and account access.
+- [Create and Track a Transfer](https://www.exness-api.com/payments/get-started/recommended-integration-flow): Persist an idempotency record, create a transfer and poll its final status.
+- [Core Concepts](https://www.exness-api.com/payments/core-concepts): Understand eligible accounts, destination types, transfer status, decimal amounts and idempotency.
+- [Guides Overview](https://www.exness-api.com/payments/guides): Find guides for balance reads, supported transfer types, status checks and recovery.
+- [Read an Account Balance](https://www.exness-api.com/payments/guides/account-balance): Read the amount currently available for transfers and its currency.
+- [Transfer Between Your Own Accounts](https://www.exness-api.com/payments/guides/transfer-own-accounts): Create a transfer between supported accounts you own with destination_type own_account.
+- [Transfer to Another Client](https://www.exness-api.com/payments/guides/transfer-another-client): Pay another Exness client from an eligible Partner Reward Wallet.
+- [Check a Transfer Status](https://www.exness-api.com/payments/guides/transfer-status): Poll a transfer’s current status with the same transfer ID.
+- [Recovery and Idempotency](https://www.exness-api.com/payments/guides/recovery-idempotency): Recover from ambiguous transfer outcomes using a durable UUID and the same request.
+- [API Configuration and Limits](https://www.exness-api.com/payments/guides/api-configuration-and-limits): Schedule balance, creation and status calls within separate rate limits.
+- [Code Examples](https://www.exness-api.com/payments/guides/code-examples): Find Python signing, balance, transfer-status and unknown-outcome examples.
+- [Troubleshooting Your API Requests](https://www.exness-api.com/payments/guides/troubleshooting): Diagnose Payments errors and decide when a transfer retry is safe.
+- [Releases](https://www.exness-api.com/payments/changelog/releases): Check Payments release notes.
+- [Breaking Changes](https://www.exness-api.com/payments/changelog/breaking-changes): Check Payments migrations.
+- [Deprecations](https://www.exness-api.com/payments/changelog/deprecations): Check Payments deprecations and scheduled removals.
+
+## AI agents and MCP
+
+- [AI agents](https://www.exness-api.com/ai-agents/overview): Discover Exness MCP for Trading data, Partnership workflows and documentation lookup.
+- [Connect Exness MCP](https://www.exness-api.com/ai-agents/exness-mcp/connect): Choose a supported plugin or connect directly using the Exness MCP server URL.
+- [Connect Exness in ChatGPT and Codex](https://www.exness-api.com/ai-agents/exness-mcp/openai-plugin): Find and authorize the official Exness plugin in ChatGPT or Codex.
+- [Connect Exness by URL in ChatGPT](https://www.exness-api.com/ai-agents/exness-mcp/openai-mcp-url): Configure a custom ChatGPT MCP connection using OAuth and the Exness server URL.
+- [Connect Exness by URL in Codex](https://www.exness-api.com/ai-agents/exness-mcp/codex-mcp-url): Add the Exness server to Codex Desktop or authorize it from Codex CLI.
+- [Connect Exness in Claude](https://www.exness-api.com/ai-agents/exness-mcp/claude-plugin): Connect the official Exness plugin from Claude’s plugin directory.
+- [Connect Exness by URL in Claude](https://www.exness-api.com/ai-agents/exness-mcp/claude-mcp-url): Configure a custom connector in Claude or add the remote server from Claude Code.
+- [Connect Exness to other AI assistants](https://www.exness-api.com/ai-agents/exness-mcp/other-mcp-clients): Connect another client that supports remote HTTP MCP and OAuth.
+- [Troubleshooting Exness MCP](https://www.exness-api.com/ai-agents/exness-mcp/troubleshooting): Diagnose connection setup, OAuth, scope and tool availability issues.
+- [Disclaimer](https://www.exness-api.com/ai-agents/disclaimer): Read Exness’s terms, permission boundaries and verification guidance for AI-assisted use.
+
+## Trading API reference
+
+- [Exness Trader API](https://www.exness-api.com/reference/trading/exness-trader-api): Check the account-scoped Trading contract, execution rules and security schemes.
+- [Trading OpenAPI YAML](https://www.exness-api.com/openapi/trading.public.yaml): Official machine-readable Trading API contract.
+- [Get candle history](https://www.exness-api.com/reference/trading/get-candle-history): `GET /v1/market-data/accounts/{account_id}/candles` · Historical Market Data.
+- [Place pending order](https://www.exness-api.com/reference/trading/place-pending-order): `POST /v1/trading/accounts/{account_id}/orders` · Trading.
+- [Modify active order](https://www.exness-api.com/reference/trading/modify-order): `PATCH /v1/trading/accounts/{account_id}/orders/{order_id}` · Trading.
+- [Cancel pending or SLTP order](https://www.exness-api.com/reference/trading/cancel-pending-order): `DELETE /v1/trading/accounts/{account_id}/orders/{order_id}` · Trading.
+- [Open position](https://www.exness-api.com/reference/trading/open-position): `POST /v1/trading/accounts/{account_id}/positions` · Trading.
+- [Close position](https://www.exness-api.com/reference/trading/close-position): `DELETE /v1/trading/accounts/{account_id}/positions/{position_id}` · Trading.
+- [Get snapshot](https://www.exness-api.com/reference/trading/get-trading-state-snapshot): `GET /v1/trading/accounts/{account_id}/snapshot` · Trading.
+- [Get operation status](https://www.exness-api.com/reference/trading/get-operation-status): `GET /v1/trading/accounts/{account_id}/operations/{operation_id}` · Trading.
+- [Get orders history](https://www.exness-api.com/reference/trading/get-orders-history): `GET /v1/history/accounts/{account_id}/orders` · Trading.
+- [Get deals history](https://www.exness-api.com/reference/trading/get-deals-history): `GET /v1/history/accounts/{account_id}/deals` · Trading.
+- [Server events subscription](https://www.exness-api.com/reference/trading/get-ws-events): WebSocket `/v1/server-events/accounts/{account_id}/ws/events` · Server Events.
+- [Ticks subscription](https://www.exness-api.com/reference/trading/get-ws-ticks): WebSocket `/v1/server-events/accounts/{account_id}/ws/ticks` · Server Events.
+- [Get account info](https://www.exness-api.com/reference/trading/get-account-details): `GET /v1/configuration/accounts/{account_id}/account` · Configuration.
+- [Get available instrument list](https://www.exness-api.com/reference/trading/get-available-instrument-list): `GET /v1/configuration/accounts/{account_id}/instruments` · Configuration.
+- [Get instrument condition](https://www.exness-api.com/reference/trading/get-instrument-condition): `GET /v1/configuration/accounts/{account_id}/instruments/{instrument}/conditions` · Configuration.
+- [Get API limits](https://www.exness-api.com/reference/trading/get-limits): `GET /v1/configuration/accounts/{account_id}/limits` · Configuration.
+
+## Account API reference
+
+- [Exness Account API](https://www.exness-api.com/reference/account/exness-account-api) · [Account OpenAPI YAML](https://www.exness-api.com/openapi/account.public.yaml)
+- [Set desired leverage](https://www.exness-api.com/reference/account/patch-account-leverage-desired): `PATCH /v1/accounts/{account_id}/leverage_desired`
+- [Set execution type](https://www.exness-api.com/reference/account/patch-account-execution-type): `PATCH /v1/accounts/{account_id}/execution_type`
+- [Deposit to a trial account](https://www.exness-api.com/reference/account/deposit-trial-account): `POST /v1/accounts/{account_id}/deposit`
+
+## Partnership API reference
+
+- [Exness Partner API](https://www.exness-api.com/reference/partnership/exness-partner-api): Check partner scopes, report conventions and both public error envelopes.
+- [Partnership OpenAPI YAML](https://www.exness-api.com/openapi/partnership.public.yaml): Official machine-readable Partnership API contract.
+- [Check client affiliation](https://www.exness-api.com/reference/partnership/check-partner-affiliation): `POST /v1/partnership/affiliation` · Partner.
+- [Create custom partner code](https://www.exness-api.com/reference/partnership/create-partner-code): `POST /v1/partnership/partner/codes` · Partner.
+- [Get default partner link](https://www.exness-api.com/reference/partnership/get-default-partner-link): `GET /v1/partnership/partner/default-link` · Partner.
+- [Get partner links list](https://www.exness-api.com/reference/partnership/list-partner-links): `GET /v1/partnership/partner/links` · Partner.
+- [Get partner tier status](https://www.exness-api.com/reference/partnership/get-partner-tier-state): `GET /v1/partnership/partner-tier/partner-state` · Partner.
+- [Get tier fixed-per-lot matrices](https://www.exness-api.com/reference/partnership/get-partner-tier-fix-per-lot-matrix): `GET /v1/partnership/partner-tier/tier/{tier_id}/fix-per-lot-matrix` · Partner.
+- [Get tier qualification requirements](https://www.exness-api.com/reference/partnership/get-partner-tier-conditions): `GET /v1/partnership/partner-tier/tier-conditions` · Partner.
+- [Get reward rates per lot](https://www.exness-api.com/reference/partnership/get-lot-commission): `GET /v1/partnership/lot-commission` · Partner.
+- [Get partner summary](https://www.exness-api.com/reference/partnership/get-partner-summary): `GET /v1/partnership/partner/summary` · Partner.
+- [Get campaign details](https://www.exness-api.com/reference/partnership/get-campaign): `GET /v1/partnership/campaigns/{campaign_code}` · Campaigns.
+- [Update campaign](https://www.exness-api.com/reference/partnership/update-campaign): `PATCH /v1/partnership/campaigns/{campaign_code}` · Campaigns.
+- [Get campaigns list](https://www.exness-api.com/reference/partnership/list-campaigns): `GET /v1/partnership/campaigns` · Campaigns.
+- [Create campaign](https://www.exness-api.com/reference/partnership/create-campaign): `POST /v1/partnership/campaigns` · Campaigns.
+- [Create campaign tracking link](https://www.exness-api.com/reference/partnership/create-campaign-link): `POST /v1/partnership/campaigns/{campaign_code}/links` · Campaigns.
+- [Get clients report](https://www.exness-api.com/reference/partnership/list-report-clients): `GET /v1/partnership/reports/clients` · Reports.
+- [Get reward history](https://www.exness-api.com/reference/partnership/list-reward-reports): `GET /v1/partnership/reports/rewards` · Reports.
+- [Get second-level reward history](https://www.exness-api.com/reference/partnership/list-second-level-reward-reports): `GET /v1/partnership/reports/rewards/secondlevel` · Reports.
+- [Get client accounts report](https://www.exness-api.com/reference/partnership/list-report-client-accounts): `GET /v1/partnership/reports/clients/accounts` · Reports.
+- [Get second-level client accounts report](https://www.exness-api.com/reference/partnership/list-second-level-report-client-accounts): `GET /v1/partnership/reports/clients/accounts/second-level` · Reports.
+- [Set client account comment](https://www.exness-api.com/reference/partnership/create-report-client-comment): `POST /v1/partnership/reports/clients/comment` · Reports.
+- [Get daily client registration counts](https://www.exness-api.com/reference/partnership/list-daily-client-registrations): `GET /v1/partnership/reports/clients/registrations/byday` · Reports.
+- [Get subpartners report](https://www.exness-api.com/reference/partnership/list-subpartner-reports): `GET /v1/partnership/reports/clients/subpartners` · Reports.
+- [Get performance statistics (conversion)](https://www.exness-api.com/reference/partnership/list-conversion-reports): `GET /v1/partnership/reports/conversion` · Reports.
+- [Get performance statistics (campaign)](https://www.exness-api.com/reference/partnership/get-campaign-conversion-report): `GET /v1/partnership/reports/conversion/campaign/{campaign_code}` · Reports.
+- [Get performance statistics (IB)](https://www.exness-api.com/reference/partnership/get-ib-performance-report): `GET /v1/partnership/reports/ib/performance` · Reports.
+- [Get client transactions](https://www.exness-api.com/reference/partnership/list-order-reports): `GET /v1/partnership/reports/orders` · Reports.
+- [Get transactions pending payment](https://www.exness-api.com/reference/partnership/list-pending-order-reports): `GET /v1/partnership/reports/orders/pending` · Reports.
+- [Get progress rewards list](https://www.exness-api.com/reference/partnership/list-progress-reward-reports): `GET /v1/partnership/reports/progress-reward` · Reports.
+- [Get progress reward calculation details](https://www.exness-api.com/reference/partnership/get-progress-reward-details): `GET /v1/partnership/reports/progress-reward/{compensation_id}/detailed` · Reports.
+- [Get rebate batches list](https://www.exness-api.com/reference/partnership/list-rebates): `GET /v1/partnership/autorebates` · Rebates.
+- [Get rebate client accounts list](https://www.exness-api.com/reference/partnership/list-rebate-clients): `GET /v1/partnership/autorebates/clients` · Rebates.
+- [Set rebate percentage for client accounts](https://www.exness-api.com/reference/partnership/update-rebate-clients): `PATCH /v1/partnership/autorebates/clients` · Rebates.
+- [Update rebate settings for a client account](https://www.exness-api.com/reference/partnership/update-rebate-client): `PATCH /v1/partnership/autorebates/clients/{client_account}` · Rebates.
+- [Get rebate groups list](https://www.exness-api.com/reference/partnership/list-rebate-groups): `GET /v1/partnership/autorebates/groups` · Rebates.
+- [Create rebate group](https://www.exness-api.com/reference/partnership/create-rebate-group): `POST /v1/partnership/autorebates/groups` · Rebates.
+- [Get rebate group details](https://www.exness-api.com/reference/partnership/get-rebate-group): `GET /v1/partnership/autorebates/groups/{group_id}` · Rebates.
+- [Update rebate group](https://www.exness-api.com/reference/partnership/update-rebate-group): `PATCH /v1/partnership/autorebates/groups/{group_id}` · Rebates.
+- [Delete rebate group](https://www.exness-api.com/reference/partnership/delete-rebate-group): `DELETE /v1/partnership/autorebates/groups/{group_id}` · Rebates.
+- [Get rebate group client accounts list](https://www.exness-api.com/reference/partnership/list-rebate-group-clients): `GET /v1/partnership/autorebates/groups/{group_id}/clients` · Rebates.
+- [Add clients to rebate group](https://www.exness-api.com/reference/partnership/add-rebate-group-clients): `POST /v1/partnership/autorebates/groups/{group_id}/clients` · Rebates.
+- [Remove clients from rebate group](https://www.exness-api.com/reference/partnership/remove-rebate-group-clients): `DELETE /v1/partnership/autorebates/groups/{group_id}/clients` · Rebates.
+- [Get rebate group rules](https://www.exness-api.com/reference/partnership/list-rebate-group-rules): `GET /v1/partnership/autorebates/groups/{group_id}/rules` · Rebates.
+- [Create rebate group rule](https://www.exness-api.com/reference/partnership/create-rebate-group-rule): `POST /v1/partnership/autorebates/groups/{group_id}/rules` · Rebates.
+- [Update rebate group rule](https://www.exness-api.com/reference/partnership/update-rebate-group-rule): `PATCH /v1/partnership/autorebates/groups/rules/{rule_id}` · Rebates.
+- [Delete rebate group rule](https://www.exness-api.com/reference/partnership/delete-rebate-group-rule): `DELETE /v1/partnership/autorebates/groups/rules/{rule_id}` · Rebates.
+- [Get rebate history](https://www.exness-api.com/reference/partnership/list-rebate-history): `GET /v1/partnership/autorebates/history` · Rebates.
+- [Get rebate payments list](https://www.exness-api.com/reference/partnership/list-rebate-payments): `GET /v1/partnership/autorebates/payments` · Rebates.
+- [Get rebate payment rows](https://www.exness-api.com/reference/partnership/list-rebate-payment-rebate-rows): `GET /v1/partnership/autorebates/payments/{payment_id}/rebate-rows` · Rebates.
+- [Get grouped rebate batch totals](https://www.exness-api.com/reference/partnership/list-rebate-aggregates): `GET /v1/partnership/autorebates/{rebate_id}/aggregates` · Rebates.
+- [Get rebate batch account rows](https://www.exness-api.com/reference/partnership/list-rebate-clients-by-rebate): `GET /v1/partnership/autorebates/{rebate_id}/clients` · Rebates.
+- [Update rebate row destinations](https://www.exness-api.com/reference/partnership/update-rebate-row-destinations): `PATCH /v1/partnership/autorebates/{rebate_id}/clients` · Rebates.
+- [Get referral-agent links list](https://www.exness-api.com/reference/partnership/list-referral-agent-links): `GET /v1/partnership/referral-agent-links` · Referral Agents.
+- [Add referral agent](https://www.exness-api.com/reference/partnership/create-referral-agent-link): `POST /v1/partnership/referral-agent-links` · Referral Agents.
+- [Get referral-agent details](https://www.exness-api.com/reference/partnership/get-referral-agent-link): `GET /v1/partnership/referral-agent-links/{agent_link_id}` · Referral Agents.
+- [Rename referral-agent link](https://www.exness-api.com/reference/partnership/update-referral-agent-link): `PATCH /v1/partnership/referral-agent-links/{agent_link_id}` · Referral Agents.
+- [Archive referral-agent link](https://www.exness-api.com/reference/partnership/archive-referral-agent-link): `POST /v1/partnership/referral-agent-links/{agent_link_id}/archive` · Referral Agents.
+
+## Payments API reference
+
+- [Exness Payments API](https://www.exness-api.com/reference/payments/exness-payments-api): Check transfer permissions, signed requests, idempotency and error semantics.
+- [Payments OpenAPI YAML](https://www.exness-api.com/openapi/payments.public.yaml): Official machine-readable Payments API contract.
+- [Create a transfer](https://www.exness-api.com/reference/payments/create-transfer): `POST /v1/transfers` · Transfers.
+- [Get a transfer](https://www.exness-api.com/reference/payments/get-transfer): `GET /v1/transfers/{transfer_id}` · Transfers.
+- [Get account balance](https://www.exness-api.com/reference/payments/get-account-balance): `GET /v1/accounts/{account_id}/balance` · Accounts.

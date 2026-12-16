@@ -1,0 +1,4 @@
+# Python 3.10+
+cryptography>=41
+# 仅 ticks WebSocket 需要；没装的话脚本会自动跳过第 4 步
+websockets>=13

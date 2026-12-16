@@ -1,0 +1,80 @@
+---
+title: "Get tier qualification requirements"
+source: "https://www.exness-api.com/reference/partnership/get-partner-tier-conditions"
+retrieved: "2026-12-16"
+---
+
+# Get tier qualification requirements
+
+```
+GET /v1/partnership/partner-tier/tier-conditions
+```
+
+List partner tiers with the client, subpartner, and volume thresholds used for tier qualification. Compare these thresholds with the current partner tier state to assess qualification progress.
+
+Required scopes:
+
+- read: `partnership.all:read` or `partnership.all`.
+
+Rate limits:
+
+- This operation counts toward the shared limit of **600 requests per 60 seconds per partner**, across all of the partner's API keys and all Partnership API operations.
+
+Consistency and recovery notes:
+
+- The operation is safe to retry. For a missing or inaccessible resource, verify the identifier and the current resource list before retrying.
+
+Possible errors:
+
+- `Throttled`
+- `ServiceTransportError`
+- `Error`
+- `AuthenticationFailed`
+- `PermissionDenied`
+- `ValidationError`
+
+## Request
+
+## Responses
+
+#### 200
+
+Successful response.
+
+#### 400
+
+Bad request or validation error. The response uses either the numeric request-processing error response or the Partnership string-code error response.
+
+#### 401
+
+Authentication failed. Authentication processing errors use numeric codes; a Partnership operation authentication error uses a string code.
+
+#### 403
+
+Operation is not permitted for the authenticated API key, partner, or operation scope.
+
+#### 429
+
+Rate limit exceeded.
+
+**Response Headers**
+
+**Retry-After**
+
+Seconds to wait before retrying when the API provides a throttle wait time.
+
+#### 500
+
+The API or a service required by the operation could not complete the request.
+
+#### 502
+
+The API could not complete the request to the Partnership service.
+
+#### 503
+
+A required service is temporarily unavailable or the request deadline was exceeded.
+
+#### 504
+
+A service required by the Partnership operation could not be reached or timed out.

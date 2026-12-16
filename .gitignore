@@ -1,0 +1,14 @@
+# 凭据
+.env
+.env.*
+!.env.example
+private.pem
+*.pem
+*.key
+
+# 脚本缓存
+.cache/
+
+# Python
+__pycache__/
+*.pyc
