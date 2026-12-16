@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-SmartTrader is a Python 3.10+ client for the Exness Trader API v1.0.2. The repository currently contains a protocol layer, a REST/WebSocket smoke script, and a pytest suite (unit tests + mock end-to-end test); it does not yet contain a trading strategy or order execution flow.
+SmartTrader is a Python 3.10+ client and read-only trading desk for the Exness Trader API v1.0.2. The repository contains a protocol layer (`src/smart_trader/exness/`), a REST/WebSocket smoke script, a market-data layer (`src/smart_trader/data/`), a read-only web terminal (`src/smart_trader/desk/`, entry point `python -m smart_trader.desk`), a pytest suite (unit tests + mock end-to-end test + desk API tests), and a quantitative research package (`src/smart_trader/research/`, entry point `quant_research.py`). It does not yet contain a trading strategy execution flow or order placement.
+
+All documentation, code comments, commit messages, and PR descriptions in this repository are written in English.
 
 ## Commands
 
@@ -24,7 +26,7 @@ python exness_minimal.py --self-test
 
 This validates both hex and PEM private-key handling against the documented test vector and needs no credentials or network access. Current status: both `EXN-DATA` and `EXN-SIGN` checks pass (exit 0).
 
-`pyproject.toml` configures pytest with `pythonpath = ["src"]` and `testpaths = ["tests"]`. Run all tests with `python -m pytest` and a single test with `python -m pytest tests/test_mock_e2e.py::test_exness_minimal_against_mock`. `tests/test_mock_e2e.py` starts a local mock REST + WebSocket server and runs the real smoke script against it.
+`pyproject.toml` configures pytest with `pythonpath = ["src"]` and `testpaths = ["tests"]`. Run all tests with `python -m pytest` and a single test with `python -m pytest tests/test_mock_e2e.py::test_exness_minimal_against_mock`. `tests/test_mock_e2e.py` starts a local mock REST + WebSocket server and runs the real smoke script against it; `tests/test_quotes.py` uses a local `websockets.sync.server`; `tests/test_desk_api.py` uses FastAPI's `TestClient` (requires `httpx`) with a fake service.
 
 The smoke script reads credentials from `.env` in the repository root (environment variables take precedence) and walks through access-point discovery, account details, candle data, and ticks:
 
@@ -36,7 +38,26 @@ python exness_minimal.py --refresh-ap
 python exness_minimal.py --env-file D:/path/to/.env --cache-file D:/path/to/access_point.json
 ```
 
-Copy `.env.example` to `.env` and fill in the required values before running live smoke tests. `websockets` is optional: without it, the script skips step 4. The `--skip-ticks`, `--refresh-ap`, `--instrument`, `--timeframe`, `--candles`, and `--ticks-seconds` options are useful for narrowing a failing check.
+Copy `.env.example` to `.env` and fill in the required values before running live smoke tests. `websockets` is optional for the smoke script: without it, the script skips step 4. The `--skip-ticks`, `--refresh-ap`, `--instrument`, `--timeframe`, `--candles`, and `--ticks-seconds` options are useful for narrowing a failing check.
+
+Read-only desk (FastAPI server + static terminal; uses the same `.env` credentials):
+
+```bash
+python -m smart_trader.desk
+python -m smart_trader.desk --port 8123 --env-file D:/path/to/.env
+```
+
+The server prints its URL (default `http://127.0.0.1:8000`). Settings come from `desk/config.py` (`DeskSettings`) and are overridden by `DESK_HOST`, `DESK_PORT`, `DESK_WATCHLIST`, `DESK_DB_PATH` in the environment or `.env`. On startup `DeskService.start()` connects the session, refreshes the instrument catalog, filters the watchlist to tradable instruments, and starts the ticks feed thread. The SQLite database (default `data/desk.sqlite`) and `.cache/` are gitignored.
+
+Quantitative research commands (read-only market data; cached under `.cache/candles/`):
+
+```bash
+python quant_research.py fetch --timeframe H1
+python quant_research.py run --timeframe H4 --no-fetch --output-dir research_h4
+python quant_research.py run --timeframe H1 --no-fetch --output-dir research
+```
+
+`run` writes `strategy_report.md`, `grid_summary.csv`, and `grid_symbols.csv`; initial findings are summarized in `research/FINDINGS.md`. The backtest uses bid/ask opening prices for spread costs and executes close-of-bar signals at the next bar's open; it does not model swap, commission, or slippage.
 
 There is no configured formatter, linter, or type checker.
 
@@ -52,8 +73,26 @@ Request flow for the smoke script:
 4. `signing.py` produces the six `EXN-*` headers. The signed JSON payload fixes `method` and the exact `path_with_query`, and includes an unpadded base64url SHA-256 `body_hash`. GET requests still send an empty `EXN-IDEMPOTENCY-KEY` header. Mutating requests require a stable, non-empty idempotency key of 5–128 characters from `A-Za-z0-9._~-`.
 5. `market_data.py` contains pure helpers for timeframe seconds, closed-candle UTC ranges, and parsing `getCandleHistory.max_candles_per_request` from `/limits`. Read runtime limits at startup rather than hardcoding them.
 6. `ticks.py` signs the WebSocket handshake as a GET, connects with the `exness-ws-protocol` subprotocol, and subscribes to `ticks` for a fixed duration. WebSocket streams have no replay/resume; a realtime state consumer must resubscribe and rebuild from `trading_state_snapshot` after reconnect.
+7. `session.py` (`ExnessSession`) wraps `ExnessClient`: `connect()` resolves the access point (cache first) and `get_json()` sends account-scoped requests, rediscovering once and retrying if a cached access point fails.
 
 `errors.py` defines `ConfigError`, `TransportError`, and `ApiError`, plus code-specific hints used by the CLI. Keep protocol concerns in `exness/` and CLI-only concerns (argument parsing and printing) in the smoke script.
+
+The market-data layer is `src/smart_trader/data/`:
+
+- `store.py` (`Store`): SQLite WAL database with `instruments`, `instrument_conditions`, and `candles` (primary key `instrument, timeframe, price_type, ts_open`) tables. Candles keep Exness open/high/low/close/volume and are stored in UTC epoch seconds.
+- `catalog.py` (`Catalog`): fetches the tradable instrument list from `/v1/configuration/accounts/{id}/instruments?tradable_only=true`, caches it in SQLite, and caches per-instrument conditions with a TTL, pacing fetches to respect the conditions rate limit.
+- `candles.py` (`CandleService`): backfills default history (H1 720, H4 1080, D1 1095 bars) and syncs incrementally. Each sync covers `[earliest_target, current_open]`; when the store already covers the requested window it starts from the last stored bar, refreshing the in-progress candle. Requests are chunked by `/limits` `max_candles_per_request`, filtered to `cursor <= ts < chunk_end` (dropping extra boundary candles the server may return), and serialized/paced to the API's 2 candle requests/second limit. A short per-(instrument, timeframe) throttle skips redundant syncs unless deeper history is requested.
+- `quotes.py` (`QuoteStore`, `TicksFeed`): thread-safe latest-quote table plus a background thread that maintains the ticks WebSocket subscription, reconnects with backoff, and records feed status (`connected`, `last_error`, `reconnects`, `last_tick_at`). It subscribes with `send-last-ticks-on-subscribe` because streams have no replay.
+
+The read-only terminal is `src/smart_trader/desk/`:
+
+- `config.py`: `DeskSettings` and `load_desk_settings()` (`DESK_HOST`, `DESK_PORT`, `DESK_WATCHLIST`, `DESK_DB_PATH`; environment overrides `.env`).
+- `service.py` (`DeskService`): wires `ExnessSession`, `Store`, `Catalog`, `CandleService`, `QuoteStore`, and `TicksFeed`. `instruments_payload()` returns instruments, active watchlist, and watchlist conditions; `candles_payload()` validates instrument/timeframe/bars and fetches candles; `quotes_snapshot()` merges quotes, feed status, and watchlist; `account_summary()` caches account details, fetches the snapshot, derives `free_margin` and `margin_level`, and returns a stale cached summary plus `error` when the API or transport fails.
+- `app.py` (`create_app`): FastAPI lifespan starts/stops the service in a worker thread; serves `/` and `/static` (`static/` directory), `GET /api/health`, `/api/account`, `/api/instruments`, `/api/candles?instrument=&timeframe=&bars=`, `/api/quotes`, and WebSocket `/ws/quotes` pushing `{"type": "quotes", ...}` every 0.5 s. `ConfigError` maps to HTTP 400, `ApiError`/`TransportError` to 502.
+- `static/`: dark single-page UI (`index.html`, `styles.css`, `app.js`) built on the vendored TradingView Lightweight Charts v4.2.0 (`static/vendor/lightweight-charts.standalone.production.js`, Apache-2.0). The page is display-only: account bar, Market Watch, candlestick chart (H1/H4/D1 tabs, local-time timezone shift, live bar updated from the selected symbol's bid), and read-only Toolbox tabs. Keep business logic in `DeskService`/`data/`, not in `app.py` or JavaScript.
+- `__main__.py`: `python -m smart_trader.desk [--env-file PATH] [--host HOST] [--port PORT]` loads config + desk settings and runs uvicorn.
+
+The quantitative research package is a separate layer under `src/smart_trader/research/`: `data.py` downloads and caches Exness bid/ask candles with `/limits`-driven pagination and rate limiting; `indicators.py` provides dependency-free rolling indicators; `strategies.py` defines the candidate signal generators (SMA trend, Donchian breakout, Bollinger/RSI mean reversion, time-series momentum); `backtest.py` implements event-driven no-lookahead execution with spread costs and metrics; `search.py` runs train/validation/test evaluation, family selection, and report/CSV generation; `cli.py` is driven by `quant_research.py`. Research code should remain standard-library-only unless a concrete need justifies a new dependency.
 
 Trading mutations under `/v1/trading/accounts/` are asynchronous: an HTTP 202 ACK returns `operation_id` and `client_request_id`, while the final result arrives as a `transaction_event` on `/v1/server-events/accounts/{id}/ws/events` or via `GET .../operations/{operation_id}` (retained 24 hours). Correlate ACKs, events, and operation status with `client_request_id`, which echoes the idempotency key. The current client has not implemented this execution flow.
 

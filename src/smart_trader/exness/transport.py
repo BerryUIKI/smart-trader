@@ -1,4 +1,4 @@
-"""带签名的 HTTP 传输层与 ExnessClient（重试 / 退避 / Retry-After 解析）。"""
+"""Signed HTTP transport and ExnessClient (retries / backoff / Retry-After parsing)."""
 from __future__ import annotations
 
 import http.client
@@ -16,10 +16,11 @@ from .errors import ApiError, TransportError
 from .signing import build_signed_headers
 
 USER_AGENT = "SmartTrader/0.1"
-# 按文档：500/503 可以退避重试；429（限流）默认不自动重试，由上层限流器处理。
-# 可通过 ExnessClient(retry_statuses=...) 覆盖。
+# Per the docs, 500/503 may be retried with backoff; 429 (rate limited) is not retried
+# automatically by default and is left to the caller's rate limiter.
+# Override via ExnessClient(retry_statuses=...).
 RETRYABLE_STATUSES = frozenset({500, 503})
-# URLError 是 OSError 的子类；TimeoutError / ConnectionError / RemoteDisconnected 也都是 OSError。
+# URLError subclasses OSError; TimeoutError / ConnectionError / RemoteDisconnected are OSErrors too.
 _NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
@@ -33,12 +34,13 @@ class HttpResponse:
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        return None  # 不把签名头转发到重定向目标
+        return None  # never forward signed headers to a redirect target
 
 
 def http_call(method: str, base_url: str, path_with_query: str, headers: Mapping[str, str],
               body: bytes | None = None, timeout: float = 15.0) -> HttpResponse:
-    """发一次 HTTP 请求，不解引用重定向；HTTP 非 2xx 也以 HttpResponse 返回，网络错误向上抛。"""
+    """Send a single HTTP request without following redirects; non-2xx responses are returned
+    as HttpResponse and network errors propagate."""
     request = urllib.request.Request(base_url + path_with_query, data=body, headers=dict(headers),
                                      method=method.upper())
     if body is not None:
@@ -67,7 +69,8 @@ def http_call(method: str, base_url: str, path_with_query: str, headers: Mapping
 
 
 def _retry_after_value(raw) -> float | None:
-    """把 Retry-After 头或响应体 retry_after（秒数、HTTP 日期、ISO 时间）转成等待秒数。"""
+    """Convert a Retry-After header or response-body retry_after (seconds, HTTP date, ISO time)
+    into a wait in seconds."""
     if isinstance(raw, bool):
         return None
     if isinstance(raw, (int, float)):
@@ -103,13 +106,16 @@ def _parse_retry_after(headers: Mapping[str, str], payload: dict | None) -> floa
 
 
 class ExnessClient:
-    """带 Ed25519 签名的 Exness REST 客户端。
+    """Exness REST client with Ed25519 request signing.
 
-    - 每次尝试都会重新生成签名（新 timestamp）。
-    - 只对“可安全重试”的请求重试：GET/HEAD/OPTIONS，或带非空幂等键的写请求（重试时幂等键不变）。
-    - 默认只对 500/503 与网络错误做指数退避重试（backoff_base, 2*backoff_base, ...）；
-      响应带 Retry-After / retry_after 时取两者较大值，并封顶 max_backoff。
-    - 429（限流）按文档不自动重试，抛出的 ApiError.retry_after 带上服务端建议的等待秒数。
+    - Every attempt is signed afresh (new timestamp).
+    - Only "safe to retry" requests are retried: GET/HEAD/OPTIONS, or writes carrying a non-empty
+      idempotency key (the key stays the same across retries).
+    - By default only 500/503 and network errors are retried with exponential backoff
+      (backoff_base, 2*backoff_base, ...); when a response carries Retry-After / retry_after the
+      larger of the two is used, capped at max_backoff.
+    - 429 (rate limited) is not retried automatically per the docs; the raised ApiError exposes
+      the server-suggested wait in ApiError.retry_after.
     """
 
     def __init__(self, config: Config, *, max_attempts: int = 3, backoff_base: float = 0.5,
@@ -117,9 +123,9 @@ class ExnessClient:
                  retry_statuses: frozenset[int] = RETRYABLE_STATUSES,
                  sleep: Callable[[float], None] = time.sleep):
         if max_attempts < 1:
-            raise ValueError("max_attempts 必须 >= 1")
+            raise ValueError("max_attempts must be >= 1")
         if backoff_base < 0 or max_backoff < 0:
-            raise ValueError("backoff_base / max_backoff 不能为负")
+            raise ValueError("backoff_base and max_backoff must not be negative")
         self.config = config
         self.max_attempts = max_attempts
         self.backoff_base = backoff_base
@@ -164,7 +170,7 @@ class ExnessClient:
                 self._sleep(self._retry_delay(attempt, error.retry_after))
                 continue
             raise error
-        raise TransportError("请求失败")  # 循环内一定 return/raise，仅用于类型完整性
+        raise TransportError("request failed")  # unreachable: the loop always returns or raises
 
     @staticmethod
     def _parse_success(response: HttpResponse) -> dict:
@@ -174,7 +180,8 @@ class ExnessClient:
         try:
             parsed = json.loads(text)
         except ValueError:
-            raise ApiError(response.status, None, "响应不是合法 JSON", None, text[:300], response.content_type)
+            raise ApiError(response.status, None, "response is not valid JSON", None, text[:300],
+                           response.content_type)
         return parsed if isinstance(parsed, dict) else {"data": parsed}
 
     @staticmethod

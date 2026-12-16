@@ -1,0 +1,188 @@
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from smart_trader.data.store import Store
+from smart_trader.desk.config import DeskSettings, load_desk_settings
+from smart_trader.desk.service import DeskService
+from smart_trader.exness.config import Config
+from smart_trader.exness.errors import ApiError, ConfigError
+from smart_trader.exness.signing import TEST_VECTOR, load_signing_key
+
+
+class FakeConfig:
+    account_id = "123456"
+
+
+class FakeSession:
+    def __init__(self, responses=None):
+        self.config = FakeConfig()
+        self.responses = dict(responses or {})
+        self.calls = []
+        self.access_point = "https://ap.example"
+
+    def connect(self, refresh=False):
+        return self.access_point
+
+    def get_json(self, path_with_query):
+        self.calls.append(path_with_query)
+        for suffix, value in self.responses.items():
+            if suffix in path_with_query:
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        raise AssertionError(f"unexpected path: {path_with_query}")
+
+
+def make_service(tmp_path, responses, *, ttl=0.0):
+    session = FakeSession(responses)
+    settings = DeskSettings(
+        db_path=tmp_path / "desk.sqlite",
+        watchlist=("EURUSD",),
+        account_cache_ttl=ttl,
+        conditions_ttl=3600.0,
+    )
+    config = Config(
+        api_key="k",
+        private_key=load_signing_key(TEST_VECTOR["private_key_hex"]),
+        account_id="123456",
+        discovery_base_url="https://api.exness.com",
+        env_file=tmp_path / ".env",
+    )
+    store = Store(settings.db_path)
+    service = DeskService(config, settings, store=store, session=session)
+    return service, session, store
+
+
+ACCOUNT_RESPONSE = {
+    "account_id": "123456",
+    "account_type": "Standard",
+    "is_demo": True,
+    "settings": {
+        "currency": "USD", "leverage": "2000", "margin_call_level": "60",
+        "stopout_level": "0", "trade_mode": "enabled", "account_status": "active",
+    },
+}
+
+
+def test_account_summary_computes_derived_values(tmp_path):
+    service, session, _ = make_service(tmp_path, {
+        "/123456/account": ACCOUNT_RESPONSE,
+        "/snapshot": {
+            "account_state": {"balance": "3000", "equity": "3000", "used_margin": "0", "leverage": "2000"},
+            "orders": [], "positions": [],
+        },
+    })
+    summary = service.account_summary()
+    assert summary["account"]["is_demo"] is True
+    assert summary["account"]["currency"] == "USD"
+    assert summary["account"]["leverage"] == "2000"
+    assert summary["derived"] == {"free_margin": "3000", "margin_level": None}
+    assert summary["positions"] == []
+    assert summary["stale"] is False
+
+    # The account-details call is cached; the snapshot is re-fetched when the TTL is 0.
+    service.account_summary()
+    assert sum(1 for call in session.calls if call.endswith("/account")) == 1
+    assert sum(1 for call in session.calls if call.endswith("/snapshot")) == 2
+
+
+def test_account_summary_with_used_margin(tmp_path):
+    service, _, _ = make_service(tmp_path, {
+        "/123456/account": ACCOUNT_RESPONSE,
+        "/snapshot": {
+            "account_state": {"balance": "3000", "equity": "3100", "used_margin": "200", "leverage": "2000"},
+            "orders": [{"order_id": "1"}], "positions": [{"position_id": "2"}],
+        },
+    })
+    summary = service.account_summary()
+    assert summary["derived"] == {"free_margin": "2900", "margin_level": "1550.00"}
+    assert summary["orders"] == [{"order_id": "1"}]
+    assert summary["positions"] == [{"position_id": "2"}]
+
+
+def test_account_summary_returns_stale_cache_on_error(tmp_path):
+    service, session, _ = make_service(tmp_path, {
+        "/123456/account": ACCOUNT_RESPONSE,
+        "/snapshot": {
+            "account_state": {"balance": "3000", "equity": "3000", "used_margin": "0", "leverage": "2000"},
+            "orders": [], "positions": [],
+        },
+    })
+    service.account_summary()
+    session.responses["/snapshot"] = ApiError(503, 2, "SYSTEM_TEMPORARY_UNAVAILABLE")
+    stale = service.account_summary()
+    assert stale["stale"] is True
+    assert "503" in stale["error"]
+    assert stale["account_state"]["balance"] == "3000"
+
+
+def test_candles_payload_rejects_bad_input(tmp_path):
+    service, _, _ = make_service(tmp_path, {})
+    with pytest.raises(ConfigError):
+        service.candles_payload("eur usd", "H1")
+    with pytest.raises(ConfigError):
+        service.candles_payload("EURUSD", "M7")
+    with pytest.raises(ConfigError):
+        service.candles_payload("EURUSD", "H1", bars=0)
+
+
+def test_instruments_payload_populates_and_caches_conditions(tmp_path):
+    service, session, _ = make_service(tmp_path, {
+        "/instruments?": {"instruments": ["EURUSD", "XAUUSD"]},
+        "/conditions": {"instrument": "EURUSD", "point_digits": 5, "volume_min": "0.01"},
+    })
+    payload = service.instruments_payload()
+    assert payload["instruments"] == ["EURUSD", "XAUUSD"]
+    assert payload["watchlist"] == ["EURUSD"]
+    assert payload["conditions"]["EURUSD"]["point_digits"] == 5
+    calls_after_first = len(session.calls)
+    service.instruments_payload()
+    assert len(session.calls) == calls_after_first  # both list and conditions come from SQLite
+
+
+def test_load_desk_settings_defaults_and_overrides(tmp_path, monkeypatch):
+    for name in ("DESK_HOST", "DESK_PORT", "DESK_WATCHLIST", "DESK_DB_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("", encoding="utf-8")
+
+    settings = load_desk_settings(env_file)
+    assert settings.host == "127.0.0.1"
+    assert settings.port == 8000
+    assert "EURUSD" in settings.watchlist and "XAUUSD" in settings.watchlist
+    assert settings.db_path == tmp_path / "data" / "desk.sqlite"
+
+    env_file.write_text(
+        "DESK_PORT=8123\nDESK_WATCHLIST= eurusd , xauusd,eurusd \nDESK_DB_PATH=custom/desk.db\n",
+        encoding="utf-8",
+    )
+    settings = load_desk_settings(env_file)
+    assert settings.port == 8123
+    assert settings.watchlist == ("EURUSD", "XAUUSD")
+    assert settings.db_path == tmp_path / "custom" / "desk.db"
+
+    monkeypatch.setenv("DESK_PORT", "9000")
+    assert load_desk_settings(env_file).port == 9000
+
+    monkeypatch.delenv("DESK_PORT", raising=False)
+    env_file.write_text("DESK_PORT=abc\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_desk_settings(env_file)
+
+    env_file.write_text("DESK_PORT=70000\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_desk_settings(env_file)
+
+
+def test_start_filters_watchlist_to_available_instruments(tmp_path):
+    service, _, _ = make_service(tmp_path, {
+        "/instruments?": {"instruments": ["EURUSD", "XAUUSD"]},
+    })
+    service.settings = replace(service.settings, watchlist=("EURUSD", "NOTREAL"))
+    service.start()
+    try:
+        assert service.watchlist == ["EURUSD"]
+    finally:
+        service.stop()

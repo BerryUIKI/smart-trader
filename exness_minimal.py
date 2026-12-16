@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""SmartTrader 的 Exness Trading API 最小验证脚本（冒烟脚本）。
+"""Minimal Exness Trading API verification (smoke script) for SmartTrader.
 
-协议层在 src/smart_trader/exness/；这里只保留命令行入口和打印。
+The protocol layer lives in src/smart_trader/exness/; this file only holds the CLI entry point
+and printing.
 
-流程：
-  1. 用 .env 里的凭据向 Gateway 发签名请求 GET /v1/trading/access-point?account_id=...
-     发现该账户的 Access Point（结果缓存到 .cache/access_point.json，避免重复发现）
-  2. 读取账户信息，确认签名 / 主机 / 权限都正常
-  3. 拉一段最近已收盘的 K 线：GET /v1/market-data/accounts/{id}/candles
-  4. 连 ticks WebSocket，订阅实时 bid/ask 几秒
+Flow:
+  1. Use the credentials from .env to send a signed GET /v1/trading/access-point?account_id=...
+     to the Gateway and discover the account's Access Point (cached in .cache/access_point.json
+     to avoid repeated discovery)
+  2. Read account details to confirm signing / host / permissions work
+  3. Fetch recent closed candles: GET /v1/market-data/accounts/{id}/candles
+  4. Connect to the ticks WebSocket and subscribe to live bid/ask for a few seconds
 
-用法：
-  python exness_minimal.py                         # 读取脚本同目录的 .env
+Usage:
+  python exness_minimal.py                         # reads .env next to the script
   python exness_minimal.py --instrument XAUUSD --timeframe M5 --candles 10 --ticks-seconds 5
-  python exness_minimal.py --skip-ticks            # 只跑 REST
-  python exness_minimal.py --refresh-ap            # 忽略缓存的 Access Point，重新发现
-  python exness_minimal.py --self-test             # 只用文档测试向量校验签名实现，不联网
+  python exness_minimal.py --skip-ticks            # REST only
+  python exness_minimal.py --refresh-ap            # ignore the cached Access Point and rediscover
+  python exness_minimal.py --self-test             # validate signing with the documented vector, offline
   python exness_minimal.py --env-file D:/path/to/.env
   python exness_minimal.py --cache-file D:/path/to/access_point.json
 
-依赖：cryptography（必需），websockets（仅 ticks 需要）。
+Dependencies: cryptography (required), websockets (ticks only).
 """
 from __future__ import annotations
 
@@ -52,7 +54,7 @@ try:
     )
 except ImportError as _import_error:  # pragma: no cover
     if getattr(_import_error, "name", "") == "cryptography":
-        print("缺少依赖 cryptography，请先运行: python -m pip install -r requirements.txt", file=sys.stderr)
+        print("Missing dependency cryptography; run: python -m pip install -r requirements.txt", file=sys.stderr)
         raise SystemExit(2)
     raise
 
@@ -63,21 +65,28 @@ def run_self_test() -> int:
         print(f"self-test [{result.label}]: EXN-DATA {'OK' if result.data_ok else 'MISMATCH'}, "
               f"EXN-SIGN {'OK' if result.sign_ok else 'MISMATCH'}")
         ok = ok and result.data_ok and result.sign_ok
-    print("签名实现与文档测试向量一致 ✅" if ok else "签名实现与文档测试向量不一致 ❌")
+    print("signing implementation matches the documented test vector"
+          if ok else "signing implementation does NOT match the documented test vector")
     return 0 if ok else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Exness Trading API 最小验证脚本（发现 Access Point → 账户 → K 线 → ticks）")
-    parser.add_argument("--env-file", help="配置文件路径，默认脚本同目录的 .env")
-    parser.add_argument("--instrument", help="品种，默认取 EXN_INSTRUMENT 或 EURUSD")
-    parser.add_argument("--timeframe", help="K 线周期，默认取 EXN_TIMEFRAME 或 M15")
-    parser.add_argument("--candles", type=int, help="请求的已收盘 K 线根数，默认取 EXN_CANDLES_COUNT 或 20")
-    parser.add_argument("--ticks-seconds", type=float, help="订阅 ticks 的秒数，默认取 EXN_TICKS_SECONDS 或 10")
-    parser.add_argument("--skip-ticks", action="store_true", help="跳过 WebSocket ticks")
-    parser.add_argument("--refresh-ap", action="store_true", help="忽略缓存的 Access Point，重新调用发现接口")
-    parser.add_argument("--cache-file", help="Access Point 缓存文件路径，默认脚本同目录的 .cache/access_point.json")
-    parser.add_argument("--self-test", action="store_true", help="只校验签名实现（文档测试向量），不联网、不需要凭据")
+    parser = argparse.ArgumentParser(
+        description="Minimal Exness Trading API verification (Access Point -> account -> candles -> ticks)")
+    parser.add_argument("--env-file", help="path to the .env file; defaults to .env next to the script")
+    parser.add_argument("--instrument", help="instrument; defaults to EXN_INSTRUMENT or EURUSD")
+    parser.add_argument("--timeframe", help="candle timeframe; defaults to EXN_TIMEFRAME or M15")
+    parser.add_argument("--candles", type=int,
+                        help="number of closed candles to request; defaults to EXN_CANDLES_COUNT or 20")
+    parser.add_argument("--ticks-seconds", type=float,
+                        help="seconds to subscribe to ticks; defaults to EXN_TICKS_SECONDS or 10")
+    parser.add_argument("--skip-ticks", action="store_true", help="skip the ticks WebSocket")
+    parser.add_argument("--refresh-ap", action="store_true",
+                        help="ignore the cached Access Point and call the discovery endpoint again")
+    parser.add_argument("--cache-file",
+                        help="Access Point cache file; defaults to .cache/access_point.json next to the script")
+    parser.add_argument("--self-test", action="store_true",
+                        help="only validate the signing implementation against the documented test vector (offline)")
     return parser
 
 
@@ -88,29 +97,31 @@ def main(argv: list[str] | None = None) -> int:
 
     env_file = Path(args.env_file).expanduser().resolve() if args.env_file else DEFAULT_ENV_FILE
     if not env_file.exists() and not args.env_file:
-        print(f"提示: 没有找到 {env_file}，只从环境变量读取配置。", file=sys.stderr)
+        print(f"Note: {env_file} not found; reading configuration from environment variables only.",
+              file=sys.stderr)
     try:
         config = load_config(env_file, args)
     except ConfigError as error:
-        print(f"配置错误: {error}", file=sys.stderr)
+        print(f"Config error: {error}", file=sys.stderr)
         return 2
 
     cache_path = Path(args.cache_file).expanduser().resolve() if args.cache_file else DEFAULT_CACHE_FILE
     cache = AccessPointCache(cache_path)
     client = ExnessClient(config)
     try:
-        print(f"[1/4] 发现 Access Point（Gateway: {config.discovery_base_url}）")
+        print(f"[1/4] Resolving Access Point (Gateway: {config.discovery_base_url})")
         access_point, from_cache = resolve_access_point(client, config, cache=cache, refresh=args.refresh_ap)
-        print(f"      Access Point: {access_point}" + ("（来自缓存，--refresh-ap 可重新发现）" if from_cache else ""))
+        print(f"      Access Point: {access_point}"
+              + (" (from cache; use --refresh-ap to rediscover)" if from_cache else ""))
 
-        print("[2/4] 读取账户信息")
+        print("[2/4] Reading account details")
         account_path = f"/v1/configuration/accounts/{config.account_id}/account"
         try:
             account = client.request_json(access_point, "GET", account_path)
         except TransportError:
             if not from_cache:
                 raise
-            print("      缓存的 Access Point 连不上，重新发现 ...")
+            print("      cached Access Point is unreachable, rediscovering ...")
             access_point, from_cache = resolve_access_point(client, config, cache=cache, refresh=True)
             print(f"      Access Point: {access_point}")
             account = client.request_json(access_point, "GET", account_path)
@@ -121,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
               f"trade_mode={settings.get('trade_mode')}  account_status={settings.get('account_status')}  "
               f"execution_mode={settings.get('execution_mode')}")
 
-        print(f"[3/4] 行情: {config.instrument} {config.timeframe}（bid，最近已收盘 K 线）")
+        print(f"[3/4] Market data: {config.instrument} {config.timeframe} (bid, recent closed candles)")
         instrument_q = urllib.parse.quote(config.instrument, safe="")
         conditions = client.request_json(
             access_point, "GET",
@@ -137,10 +148,11 @@ def main(argv: list[str] | None = None) -> int:
                 access_point, "GET", f"/v1/configuration/accounts/{config.account_id}/limits")
             max_candles = find_max_candles(limits)
             if max_candles and count > max_candles:
-                print(f"      /limits 返回 max_candles_per_request={max_candles}，{count} 根按上限请求")
+                print(f"      /limits reports max_candles_per_request={max_candles}; "
+                      f"{count} candles capped to that limit")
                 count = max_candles
         except ApiError as error:
-            print(f"      （读取 /limits 失败，跳过上限检查: {format_api_error(error)}）")
+            print(f"      (failed to read /limits, skipping the cap check: {format_api_error(error)})")
 
         from_iso, to_iso = candle_range(config.timeframe, count)
         query = urllib.parse.urlencode({
@@ -153,14 +165,14 @@ def main(argv: list[str] | None = None) -> int:
         candles_path = f"/v1/market-data/accounts/{config.account_id}/candles?{query}"
         data = client.request_json(access_point, "GET", candles_path)
         candles = data.get("candles") or []
-        print(f"      [{from_iso}, {to_iso}) 返回 {len(candles)} 根")
+        print(f"      [{from_iso}, {to_iso}) returned {len(candles)} candles")
         for candle in candles:
             print(f"      {candle.get('time')}  O={candle.get('open')}  H={candle.get('high')}  "
                   f"L={candle.get('low')}  C={candle.get('close')}  V={candle.get('volume')}")
 
-        print(f"[4/4] 实时 ticks: {config.instrument}，订阅 {config.ticks_seconds:g} 秒")
+        print(f"[4/4] Live ticks: {config.instrument}, subscribing for {config.ticks_seconds:g}s")
         if args.skip_ticks:
-            print("      已用 --skip-ticks 跳过")
+            print("      skipped via --skip-ticks")
         else:
             ticks_path = f"/v1/server-events/accounts/{config.account_id}/ws/ticks"
             other_prints = 0
@@ -169,42 +181,43 @@ def main(argv: list[str] | None = None) -> int:
                 nonlocal other_prints
                 other_prints += 1
                 if other_prints <= 5:
-                    print(f"      [其他消息] {text[:300]}")
+                    print(f"      [other message] {text[:300]}")
 
             try:
                 received = run_ticks(
                     access_point, ticks_path,
                     api_key=config.api_key, private_key=config.private_key,
                     instrument=config.instrument, seconds=config.ticks_seconds,
-                    on_connected=lambda uri: print(f"      已连接 {uri}"),
+                    on_connected=lambda uri: print(f"      connected to {uri}"),
                     on_tick=lambda tick: print(
                         f"      {tick.get('timestamp', '')}  {tick.get('instrument', '')}  "
                         f"bid={tick.get('bid')}  ask={tick.get('ask')}"),
                     on_other=show_other,
-                    on_closed=lambda message: print(f"      连接已关闭: {message}"),
+                    on_closed=lambda message: print(f"      connection closed: {message}"),
                 )
             except ImportError:
-                print("      未安装 websockets，跳过 ticks（python -m pip install websockets 后再试）")
+                print("      websockets is not installed; skipping ticks "
+                      "(run python -m pip install websockets and retry)")
                 received = None
-            except Exception as error:  # noqa: BLE001 - 冒烟脚本，直接给出原因
-                print(f"      WebSocket 连接失败: {type(error).__name__}: {error}")
+            except Exception as error:  # noqa: BLE001 - smoke script reports the cause directly
+                print(f"      WebSocket connection failed: {type(error).__name__}: {error}")
                 received = None
             if received is not None:
-                print(f"      收到 {received} 条 tick")
-        print("完成")
+                print(f"      received {received} ticks")
+        print("Done")
         return 0
     except ApiError as error:
-        print(f"API 错误: {format_api_error(error)}", file=sys.stderr)
+        print(f"API error: {format_api_error(error)}", file=sys.stderr)
         return 1
     except ConfigError as error:
-        print(f"响应异常: {error}", file=sys.stderr)
+        print(f"Unexpected response: {error}", file=sys.stderr)
         return 1
     except TransportError as error:
-        print(f"网络错误: {error}（检查网络/代理，以及 EXN_DISCOVERY_BASE_URL 是否为 DNS widget 里的 Gateway 主机）",
-              file=sys.stderr)
+        print(f"Network error: {error} (check the network/proxy, and whether EXN_DISCOVERY_BASE_URL "
+              "is the Gateway host from the DNS widget)", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("\n已中断")
+        print("\nInterrupted")
         return 130
 
 

@@ -56,7 +56,7 @@ def test_empty_body_hash_and_field_order():
     payload = _decode_data(headers)[1]
     assert payload["body_hash"] == "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
     assert payload["method"] == "GET"
-    assert payload["path"] == "/v1/x?b=2&a=1"  # path 和 query 按原样签名，不重排
+    assert payload["path"] == "/v1/x?b=2&a=1"  # path and query are signed as-is, not reordered
     assert payload["sign_version"] == 1
     assert list(payload) == PAYLOAD_FIELDS
 
@@ -71,7 +71,7 @@ def test_mutation_headers_include_body_hash_and_idempotency():
     assert payload["idempotency_key"] == "idem-123"
     assert payload["method"] == "POST"
     assert payload["body_hash"] == b64url(hashlib.sha256(body).digest())
-    # 签名可被对应公钥验证
+    # The signature verifies against the corresponding public key
     public_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(TEST_VECTOR["private_key_hex"])[32:])
     public_key.verify(_decode_sign(headers), raw)
 
@@ -80,7 +80,7 @@ def test_load_signing_key_rejects_mismatched_public_half():
     good = TEST_VECTOR["private_key_hex"]
     replacement = "0" if good[64] != "0" else "1"
     bad = good[:64] + replacement + good[65:]
-    with pytest.raises(ConfigError, match="公钥"):
+    with pytest.raises(ConfigError, match="public key"):
         load_signing_key(bad)
 
 

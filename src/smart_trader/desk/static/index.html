@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartTrader Desk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23131722'/%3E%3Cpath d='M7 22l5-7 4 4 6-9' stroke='%2326a69a' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-name">SmartTrader</span>
+    <span class="brand-tag">READ-ONLY DESK</span>
+  </div>
+  <div class="account-strip">
+    <div class="acct-item"><span class="label">Balance</span><span class="value" id="acct-balance">—</span></div>
+    <div class="acct-item"><span class="label">Equity</span><span class="value" id="acct-equity">—</span></div>
+    <div class="acct-item"><span class="label">Used margin</span><span class="value" id="acct-used">—</span></div>
+    <div class="acct-item"><span class="label">Free margin</span><span class="value" id="acct-free">—</span></div>
+    <div class="acct-item"><span class="label">Margin level</span><span class="value" id="acct-margin-level">—</span></div>
+    <div class="acct-item"><span class="label">Leverage</span><span class="value" id="acct-leverage">—</span></div>
+    <span class="badge" id="acct-badge">—</span>
+    <span class="acct-id" id="acct-id"></span>
+  </div>
+  <div class="feed-status" id="feed-status">
+    <span class="dot" id="feed-dot"></span>
+    <span id="feed-text">ticks: connecting…</span>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="panel watchlist">
+    <div class="panel-head">
+      <h2>Market Watch</h2>
+      <span class="muted" id="watchlist-count"></span>
+    </div>
+    <div class="watchlist-head">
+      <span>Symbol</span><span>Bid</span><span>Ask</span><span>Spread</span>
+    </div>
+    <div id="watchlist" class="watchlist-body"></div>
+  </aside>
+
+  <section class="panel chart-panel">
+    <div class="chart-head">
+      <div class="chart-symbol" id="chart-symbol">—</div>
+      <div class="tf-tabs" id="tf-tabs">
+        <button type="button" data-tf="H1" class="active">H1</button>
+        <button type="button" data-tf="H4">H4</button>
+        <button type="button" data-tf="D1">D1</button>
+      </div>
+      <div class="chart-meta" id="chart-meta"></div>
+    </div>
+    <div id="chart" class="chart"></div>
+    <div class="chart-foot">
+      <span id="chart-foot">Times shown in local time.</span>
+      <span>Data: Exness Trading API (bid)</span>
+    </div>
+  </section>
+
+  <section class="panel toolbox">
+    <div class="panel-head">
+      <h2>Toolbox</h2>
+      <div class="tb-tabs" id="tb-tabs">
+        <button type="button" data-tab="positions" class="active">Positions <span id="count-positions">0</span></button>
+        <button type="button" data-tab="orders">Orders <span id="count-orders">0</span></button>
+      </div>
+    </div>
+    <div class="toolbox-body" id="toolbox-body"></div>
+  </section>
+</main>
+
+<div class="error-banner hidden" id="error-banner"></div>
+
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

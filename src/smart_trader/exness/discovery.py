@@ -1,4 +1,4 @@
-"""Access Point 发现与本地缓存。"""
+"""Access Point discovery and local caching."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,7 @@ from .transport import ExnessClient
 
 
 class AccessPointCache:
-    """按 (discovery_base_url, account_id) 缓存 Access Point 的本地 JSON 文件。"""
+    """Local JSON file caching the Access Point keyed by (discovery_base_url, account_id)."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -44,24 +44,26 @@ class AccessPointCache:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         except OSError:
-            pass  # 缓存写失败不影响主流程
+            pass  # a failed cache write does not affect the main flow
 
 
 def resolve_access_point(client: ExnessClient, config: Config, *, cache: AccessPointCache | None = None,
                          refresh: bool = False) -> tuple[str, bool]:
-    """返回 (access_point, from_cache)。发现接口有速率限制，所以默认先读缓存。"""
+    """Return (access_point, from_cache). The discovery endpoint is rate limited, so the cache is
+    consulted first by default."""
     if not refresh and cache is not None:
         cached = cache.load(config)
         if cached:
             try:
-                return normalize_base_url(cached, "缓存的 access_point"), True
+                return normalize_base_url(cached, "cached access_point"), True
             except ConfigError:
                 pass
     path = "/v1/trading/access-point?" + urllib.parse.urlencode({"account_id": config.account_id})
     data = client.request_json(config.discovery_base_url, "GET", path)
     value = data.get("access_point")
     if not isinstance(value, str) or not value:
-        raise ApiError(200, None, "发现响应里缺少 access_point", None, json.dumps(data)[:200], "application/json")
+        raise ApiError(200, None, "discovery response is missing access_point", None,
+                       json.dumps(data)[:200], "application/json")
     access_point = normalize_base_url(value, "access_point")
     if cache is not None:
         cache.save(config, access_point)

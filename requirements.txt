@@ -1,4 +1,7 @@
 # Python 3.10+
 cryptography>=41
-# 仅 ticks WebSocket 需要；没装的话脚本会自动跳过第 4 步
+# Only the ticks WebSocket needs this; the smoke script skips step 4 when it is not installed
 websockets>=13
+# Desk web terminal (FastAPI app and uvicorn server)
+fastapi>=0.110
+uvicorn>=0.29

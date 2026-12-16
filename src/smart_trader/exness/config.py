@@ -1,4 +1,4 @@
-"""配置加载：.env 解析、凭据校验、基础地址规范化。"""
+"""Configuration loading: .env parsing, credential validation, base-URL normalization."""
 from __future__ import annotations
 
 import argparse
@@ -29,7 +29,7 @@ class Config:
 
 
 def load_env_file(path: Path) -> dict:
-    """极简 .env 解析：KEY=VALUE，# 开头为注释，支持引号和用 \\n 写成单行的 PEM。"""
+    """Minimal .env parser: KEY=VALUE, '#' starts a comment, supports quotes and single-line PEM written with \\n."""
     values = {}
     if not path.exists():
         return values
@@ -56,7 +56,7 @@ def _to_int(value: str, default: int) -> int:
     try:
         return int(value)
     except ValueError:
-        raise ConfigError(f"期望整数，得到 {value!r}")
+        raise ConfigError(f"expected an integer, got {value!r}")
 
 
 def _to_float(value: str, default: float) -> float:
@@ -65,23 +65,25 @@ def _to_float(value: str, default: float) -> float:
     try:
         return float(value)
     except ValueError:
-        raise ConfigError(f"期望数字，得到 {value!r}")
+        raise ConfigError(f"expected a number, got {value!r}")
 
 
 def normalize_base_url(value: str, name: str) -> str:
-    """校验并规范化基础地址：必须是 https://host（无路径/查询/凭据）；localhost 允许 http 便于本地测试。"""
+    """Validate and normalize a base URL: must be https://host (no path, query, or credentials);
+    http is allowed for localhost so local tests work."""
     text = value.strip().rstrip("/")
     parts = urlsplit(text)
     is_local_http = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
     if ((parts.scheme != "https" and not is_local_http) or not parts.hostname
             or parts.username or parts.password
             or parts.path not in ("", "/") or parts.query or parts.fragment):
-        raise ConfigError(f"{name} 应为形如 https://host 的地址（不带路径、查询参数或凭据），当前: {value!r}")
+        raise ConfigError(f"{name} must look like https://host (no path, query, or credentials), got: {value!r}")
     return f"{parts.scheme}://{parts.netloc}"
 
 
 def load_config(env_file: Path, args: argparse.Namespace | None = None) -> Config:
-    """从环境变量与 .env 文件加载配置（环境变量优先）。args 可提供 instrument/timeframe/candles/ticks_seconds 覆盖。"""
+    """Load configuration from environment variables and the .env file (environment wins).
+    args may override instrument/timeframe/candles/ticks_seconds."""
     file_values = load_env_file(env_file)
 
     def arg(name: str):
@@ -107,20 +109,21 @@ def load_config(env_file: Path, args: argparse.Namespace | None = None) -> Confi
     if not discovery_raw:
         missing.append("EXN_DISCOVERY_BASE_URL")
     if not private_text and not private_file:
-        missing.append("EXN_PRIVATE_KEY 或 EXN_PRIVATE_KEY_FILE")
+        missing.append("EXN_PRIVATE_KEY or EXN_PRIVATE_KEY_FILE")
     if missing:
-        hint = "" if env_file.exists() else f"（没有找到 {env_file}）"
-        raise ConfigError(f"缺少配置: {', '.join(missing)}。请填写 {env_file}{hint}，或设置同名环境变量。")
+        hint = "" if env_file.exists() else f" (file not found: {env_file})"
+        raise ConfigError(f"Missing configuration: {', '.join(missing)}. Fill in {env_file}{hint}, "
+                          "or set the matching environment variables.")
 
     if not re.fullmatch(r"[1-9][0-9]*", account_id) or int(account_id) > 2**64 - 1:
-        raise ConfigError(f"EXN_ACCOUNT_ID 应为正整数字符串，当前为: {account_id!r}")
+        raise ConfigError(f"EXN_ACCOUNT_ID must be a positive integer string, got: {account_id!r}")
 
     if not private_text:
         key_path = Path(private_file).expanduser()
         if not key_path.is_absolute():
             key_path = env_file.parent / key_path
         if not key_path.exists():
-            raise ConfigError(f"找不到私钥文件: {key_path}")
+            raise ConfigError(f"Private key file not found: {key_path}")
         private_text = key_path.read_text(encoding="utf-8")
 
     private_key = load_signing_key(private_text)
@@ -128,19 +131,19 @@ def load_config(env_file: Path, args: argparse.Namespace | None = None) -> Confi
 
     instrument = (arg("instrument") or value("EXN_INSTRUMENT") or "EURUSD").strip().upper()
     if not re.fullmatch(r"[A-Z0-9._-]{1,11}", instrument):
-        raise ConfigError(f"品种名不合法: {instrument!r}（例如 EURUSD、XAUUSD）")
+        raise ConfigError(f"Invalid instrument: {instrument!r} (for example EURUSD, XAUUSD)")
     timeframe = (arg("timeframe") or value("EXN_TIMEFRAME") or "M15").strip().upper()
     if timeframe not in TIMEFRAME_SECONDS:
-        raise ConfigError(f"不支持的 timeframe: {timeframe!r}，可选: {' '.join(TIMEFRAME_SECONDS)}")
+        raise ConfigError(f"Unsupported timeframe: {timeframe!r}. Available: {' '.join(TIMEFRAME_SECONDS)}")
 
     candles_arg = arg("candles")
     candle_count = candles_arg if candles_arg is not None else _to_int(value("EXN_CANDLES_COUNT"), 20)
     if candle_count < 1:
-        raise ConfigError("--candles / EXN_CANDLES_COUNT 必须 >= 1")
+        raise ConfigError("--candles / EXN_CANDLES_COUNT must be >= 1")
     ticks_arg = arg("ticks_seconds")
     ticks_seconds = ticks_arg if ticks_arg is not None else _to_float(value("EXN_TICKS_SECONDS"), 10.0)
     if ticks_seconds <= 0:
-        raise ConfigError("--ticks-seconds / EXN_TICKS_SECONDS 必须 > 0")
+        raise ConfigError("--ticks-seconds / EXN_TICKS_SECONDS must be > 0")
 
     return Config(
         api_key=api_key,

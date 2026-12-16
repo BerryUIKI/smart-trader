@@ -1,3 +1,3 @@
-"""SmartTrader — 基于 Exness Trading API 的智能交易台。"""
+"""SmartTrader — an intelligent trading desk built on the Exness Trading API."""
 
 __version__ = "0.1.0"

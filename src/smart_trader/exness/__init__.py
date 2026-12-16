@@ -1,13 +1,13 @@
-"""Exness Trading API v1.0.2 协议层。
+"""Exness Trading API v1.0.2 protocol layer.
 
-模块：
-  signing      Ed25519 请求签名、私钥解析、文档测试向量
-  config       .env / 环境变量配置加载与校验
-  transport    HTTP 调用、ExnessClient（重试/退避/Retry-After）
-  discovery    Access Point 发现与缓存
-  market_data  K 线时间区间、/limits 解析
-  ticks        ticks WebSocket 订阅
-  errors       异常类型与错误提示
+Modules:
+  signing      Ed25519 request signing, private-key parsing, documented test vector
+  config       .env / environment configuration loading and validation
+  transport    HTTP calls, ExnessClient (retries/backoff/Retry-After)
+  discovery    Access Point discovery and caching
+  market_data  Candle time ranges, /limits parsing
+  ticks        ticks WebSocket subscription
+  errors       Exception types and error hints
 """
 from .config import Config, load_config, load_env_file, normalize_base_url
 from .discovery import AccessPointCache, resolve_access_point

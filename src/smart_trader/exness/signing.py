@@ -1,4 +1,4 @@
-"""Ed25519 请求签名（EXN-* 请求头）与文档测试向量。"""
+"""Ed25519 request signing (EXN-* headers) and the documented test vector."""
 from __future__ import annotations
 
 import base64
@@ -19,42 +19,45 @@ def b64url(raw: bytes) -> str:
 
 
 def load_signing_key(text: str) -> Ed25519PrivateKey:
-    """支持两种格式：128 位十六进制（32 字节 seed + 32 字节公钥）或未加密 PKCS#8 PEM。"""
+    """Accepts two formats: 128 hex characters (32-byte seed + 32-byte public key) or an unencrypted PKCS#8 PEM."""
     text = text.strip()
     if text.startswith("-----BEGIN PRIVATE KEY-----"):
         try:
             key = serialization.load_pem_private_key(text.encode("utf-8"), password=None)
         except (ValueError, TypeError) as error:
-            raise ConfigError(f"无法加载 PEM 私钥: {error}")
+            raise ConfigError(f"Could not load the PEM private key: {error}")
         if not isinstance(key, Ed25519PrivateKey):
-            raise ConfigError("EXN_PRIVATE_KEY 不是 Ed25519 私钥")
+            raise ConfigError("EXN_PRIVATE_KEY is not an Ed25519 private key")
         return key
     if not re.fullmatch(r"[0-9a-fA-F]{128}", text):
         raise ConfigError(
-            "EXN_PRIVATE_KEY 应为 128 位十六进制 private_key（Key Management 提供）"
-            "或未加密的 PKCS#8 PEM（-----BEGIN PRIVATE KEY-----）"
+            "EXN_PRIVATE_KEY must be the 128-character hex private_key (from Key Management) "
+            "or an unencrypted PKCS#8 PEM (-----BEGIN PRIVATE KEY-----)"
         )
     raw = bytes.fromhex(text)
     key = Ed25519PrivateKey.from_private_bytes(raw[:32])
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     if public != raw[32:]:
-        raise ConfigError("私钥中公钥部分与 seed 不匹配，请检查是否复制完整")
+        raise ConfigError(
+            "The public key part of the private key does not match the seed; check that it was copied completely"
+        )
     return key
 
 
 def build_signed_headers(api_key: str, private_key: Ed25519PrivateKey, method: str,
                          path_with_query: str, body: bytes = b"", idempotency_key: str = "",
                          timestamp_ms: int | None = None) -> dict:
-    """生成 6 个 EXN-* 签名头。GET 请求的 idempotency_key 必须为空字符串，但请求头不能省。"""
+    """Build the six EXN-* signature headers. For GET requests idempotency_key must be an empty
+    string, but the header must still be sent."""
     timestamp = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
-    # 只序列化一次：编码和签名用的是同一份 UTF-8 字节
+    # Serialize only once: encoding and signing use the same UTF-8 bytes.
     payload = json.dumps({
         "api_key": api_key,
         "idempotency_key": idempotency_key,
         "timestamp": timestamp,
         "sign_version": 1,
         "method": method.upper(),
-        "path": path_with_query,  # 包含 query，必须与实际发送的路径逐字节一致
+        "path": path_with_query,  # includes the query; must match the sent path byte for byte
         "body_hash": b64url(hashlib.sha256(body).digest()),
     }, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return {
@@ -68,7 +71,7 @@ def build_signed_headers(api_key: str, private_key: Ed25519PrivateKey, method: s
 
 
 # ---------------------------------------------------------------------------
-# 文档测试向量（RFC 8032 测试用私钥；由官方文档签名示例给出）
+# Documented test vector (RFC 8032 test private key, from the official signing example)
 # ---------------------------------------------------------------------------
 
 TEST_VECTOR = {
@@ -102,7 +105,7 @@ class VectorCheck:
 
 
 def check_test_vector() -> list[VectorCheck]:
-    """用文档测试向量校验签名实现（hex 与 PEM 两种私钥格式）。"""
+    """Validate the signing implementation against the documented test vector (hex and PEM key formats)."""
     results = []
     for label, key_text in (("hex", TEST_VECTOR["private_key_hex"]), ("pem", TEST_VECTOR["private_key_pem"])):
         key = load_signing_key(key_text)

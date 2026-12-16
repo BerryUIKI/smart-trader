@@ -1,7 +1,8 @@
-"""端到端 mock 测试：本地启动 REST + WebSocket mock，运行真实的 exness_minimal.py。
+"""End-to-end mock test: start a local REST + WebSocket mock and run the real exness_minimal.py.
 
-mock 服务器用测试公钥校验每个请求的 EXN-* 签名（含 WebSocket 握手），
-并覆盖：/limits 根数钳制、access_point 缓存命中、未知账户的 404 错误路径。
+The mock server verifies every request's EXN-* signature (including the WebSocket handshake)
+with a test public key, and covers: /limits candle-cap clamping, access_point cache hits, and
+the 404 error path for an unknown account.
 """
 from __future__ import annotations
 
@@ -37,7 +38,7 @@ def b64url(raw: bytes) -> str:
 
 
 def verify_headers(headers, method: str, path: str, body: bytes) -> str | None:
-    """返回 None 表示签名有效，否则返回错误说明。"""
+    """Return None when the signature is valid, otherwise an error description."""
     api_key = headers.get("EXN-API-KEY")
     idem = headers.get("EXN-IDEMPOTENCY-KEY")
     ts = headers.get("EXN-TIMESTAMP")
@@ -287,22 +288,22 @@ def test_exness_minimal_against_mock(tmp_path):
 
         first = run()
         assert first.returncode == 0, first.stdout + first.stderr
-        assert "返回 5 根" in first.stdout          # /limits 把 8 根钳制到 5
-        assert "收到 3 条 tick" in first.stdout
+        assert "returned 5 candles" in first.stdout          # /limits caps 8 candles to 5
+        assert "received 3 ticks" in first.stdout
         assert all(error is None for _, _, error in state.seen), [s for s in state.seen if s[2]]
         assert state.ws_ok and not state.problems, state.problems
         assert any(path.startswith("/v1/trading/access-point?") for _, path, _ in state.seen)
         assert cache_path.exists()
 
-        # 第二次运行命中缓存：不再调用发现接口
+        # Second run hits the cache: the discovery endpoint is not called again
         before = len(state.seen)
         second = run("--skip-ticks", "--candles", "3")
         assert second.returncode == 0, second.stdout + second.stderr
-        assert "返回 3 根" in second.stdout
+        assert "returned 3 candles" in second.stdout
         assert not any(path.startswith("/v1/trading/access-point") for _, path, _ in state.seen[before:])
         assert all(error is None for _, _, error in state.seen)
 
-        # 错误路径：未知账户 → 发现接口 404 ACCOUNT_NOT_FOUND → 退出码 1
+        # Error path: unknown account -> discovery returns 404 ACCOUNT_NOT_FOUND -> exit code 1
         env_bad = tmp_path / ".env.bad"
         env_bad.write_text(
             env_path.read_text(encoding="utf-8").replace("EXN_ACCOUNT_ID=123456", "EXN_ACCOUNT_ID=999"),
@@ -311,7 +312,7 @@ def test_exness_minimal_against_mock(tmp_path):
         bad = run("--skip-ticks", env_file=env_bad)
         assert bad.returncode == 1
         assert "HTTP 404" in bad.stderr and "ACCOUNT_NOT_FOUND" in bad.stderr
-        assert "提示:" in bad.stderr
+        assert "Hint:" in bad.stderr
     finally:
         httpd.shutdown()
         httpd.server_close()

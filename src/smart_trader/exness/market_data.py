@@ -1,4 +1,4 @@
-"""行情相关的纯函数：周期表、K 线时间区间、/limits 解析。"""
+"""Pure market-data helpers: timeframe table, candle time range, /limits parsing."""
 from __future__ import annotations
 
 import time
@@ -15,16 +15,17 @@ TIMEFRAME_SECONDS = {
 
 
 def candle_range(timeframe: str, count: int, now: float | None = None) -> tuple[str, str]:
-    """返回 [from, to)：以当前周期整点边界为 to，向前数 count 根 K 线。
+    """Return [from, to): `to` is the current timeframe boundary and the range reaches back
+    `count` candles from it.
 
-    now 是 Unix 秒（默认当前时间），用于测试注入。
+    now is Unix seconds (defaults to the current time) and exists for test injection.
     """
     try:
         step = TIMEFRAME_SECONDS[timeframe]
     except KeyError:
-        raise ConfigError(f"不支持的 timeframe: {timeframe!r}，可选: {' '.join(TIMEFRAME_SECONDS)}") from None
+        raise ConfigError(f"Unsupported timeframe: {timeframe!r}. Available: {' '.join(TIMEFRAME_SECONDS)}") from None
     if count < 1:
-        raise ConfigError("K 线根数必须 >= 1")
+        raise ConfigError("candle count must be >= 1")
     now_s = int(time.time() if now is None else now)
     end = now_s - (now_s % step)
     start = end - count * step
@@ -36,7 +37,7 @@ def candle_range(timeframe: str, count: int, now: float | None = None) -> tuple[
 
 
 def find_max_candles(limits_json: dict) -> int | None:
-    """从 /limits 响应里找 getCandleHistory 的 max_candles_per_request。"""
+    """Find getCandleHistory's max_candles_per_request in a /limits response."""
     try:
         methods = limits_json["limits"]["rest"]["methods"]
     except (KeyError, TypeError):

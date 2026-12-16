@@ -1,62 +1,140 @@
 # SmartTrader
 
-基于 Exness Trading API v1.0.2 的智能交易台，目标是做成类似 MT5 的交易终端：多品种行情与 K 线、下单/持仓/历史、风控闸门、回测、策略自动运行，以及规则 / ML / LLM 研判辅助。
+An intelligent trading desk built on the Exness Trading API v1.0.2, aiming to become an MT5-like terminal: multi-instrument quotes and charts, orders/positions/history, risk gates, backtesting, automated strategies, and rule / ML / LLM research support.
 
-当前进度：**阶段 0（工程地基）**。Exness 协议层已拆成可复用包 `smart_trader.exness`，配套单元测试和端到端 mock 测试；`exness_minimal.py` 保留为冒烟脚本。
+Current progress: **Stage 0 (engineering foundation)** and **Stage 1 (read-only market-data desk)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a read-only web terminal (`python -m smart_trader.desk`). Order placement is not implemented yet.
 
-## 目录结构
+## Directory structure
 
 ```text
-src/smart_trader/exness/   Exness 协议层
-  signing.py                Ed25519 请求签名、私钥解析、文档测试向量
-  config.py                 .env / 环境变量配置加载与校验
-  transport.py              HTTP 调用、ExnessClient（重试/退避/Retry-After）
-  discovery.py              Access Point 发现与缓存
-  market_data.py            K 线时间区间、/limits 解析
-  ticks.py                  ticks WebSocket 订阅
-  errors.py                 异常与错误提示
-exness_minimal.py           冒烟脚本：发现 → 账户 → K 线 → ticks
-tests/                      pytest 单测 + mock e2e
-doc/exness-api/             Exness API 本地文档（OpenAPI + pages）
+src/smart_trader/exness/     Exness protocol layer
+  signing.py                 Ed25519 request signing, private-key parsing, documented test vector
+  config.py                  .env / environment configuration loading and validation
+  transport.py               HTTP calls, ExnessClient (retries/backoff/Retry-After)
+  session.py                 Access-point resolution and rediscovery wrapper
+  discovery.py               Access Point discovery and caching
+  market_data.py             Candle time ranges, /limits parsing
+  ticks.py                   ticks WebSocket subscription
+  errors.py                  Exceptions and error hints
+src/smart_trader/data/       Market-data layer
+  store.py                   SQLite (WAL) store: instruments, conditions, candles
+  catalog.py                 Instrument catalog and per-instrument conditions cache
+  candles.py                 Candle backfill, incremental sync, request pacing
+  quotes.py                  QuoteStore and the reconnecting TicksFeed thread
+src/smart_trader/desk/       Read-only desk (FastAPI app + static terminal)
+  config.py                  DESK_* settings
+  service.py                 DeskService: wires session, data layer, quotes, account summary
+  app.py                     FastAPI routes and WebSocket /ws/quotes
+  static/                    Single-page terminal UI + vendored Lightweight Charts
+  __main__.py                python -m smart_trader.desk entry point
+src/smart_trader/research/   Quantitative research package
+exness_minimal.py            Smoke script: discovery -> account -> candles -> ticks
+quant_research.py            Quantitative research entry point
+tests/                       pytest unit tests + mock e2e + desk API tests
+doc/exness-api/              Local Exness API reference snapshot (OpenAPI + pages)
 ```
 
-## 快速开始
+## Quick start
 
 ```powershell
 python -m pip install -r requirements.txt
 ```
 
-在仓库根目录创建 `.env`（键名见 `.env.example`；`.env` 已被 `.gitignore` 忽略）：
+Create `.env` in the repository root (key names are in `.env.example`; `.env` is ignored by `.gitignore`):
 
 ```powershell
-python exness_minimal.py --self-test      # 只用文档测试向量校验签名，不联网
-python exness_minimal.py                  # 发现 AP → 账户 → K 线 → ticks
-python exness_minimal.py --skip-ticks     # 只跑 REST
-python exness_minimal.py --refresh-ap     # 忽略缓存的 Access Point 重新发现
+python exness_minimal.py --self-test      # validate signing against the documented vector, offline
+python exness_minimal.py                  # discovery -> account -> candles -> ticks
+python exness_minimal.py --skip-ticks     # REST only
+python exness_minimal.py --refresh-ap     # ignore the cached Access Point and rediscover
 ```
 
-其它选项：`--instrument`、`--timeframe`、`--candles`、`--ticks-seconds`、`--env-file`、`--cache-file`（见 `--help`）。
+Other options: `--instrument`, `--timeframe`, `--candles`, `--ticks-seconds`, `--env-file`, `--cache-file` (see `--help`).
 
-## 测试
+### Read-only desk
+
+```powershell
+python -m smart_trader.desk
+python -m smart_trader.desk --port 8123 --env-file D:/path/to/.env
+```
+
+Open <http://127.0.0.1:8000> after the startup line is printed. The terminal shows:
+
+- **Account bar**: balance, equity, used margin, free margin, margin level (derived), leverage, DEMO/REAL badge, account id.
+- **Market Watch**: live bid/ask/spread for the watchlist, pushed over WebSocket every 0.5 s from the ticks feed.
+- **Candlestick chart**: H1/H4/D1 tabs (default H1) backed by the local SQLite cache; the first load backfills history, later loads sync incrementally, and the in-progress bar is updated from live bids. The chart refreshes every 30 s.
+- **Toolbox**: read-only Positions and Orders tabs from the account snapshot (polled every 3 s).
+
+Desk settings (in `.env` or environment variables; environment wins):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DESK_HOST` | `127.0.0.1` | Bind address |
+| `DESK_PORT` | `8000` | Bind port |
+| `DESK_WATCHLIST` | `EURUSD,GBPUSD,USDJPY,XAUUSD,US30,BTCUSD` | Comma-separated watchlist symbols (filtered to tradable instruments at startup) |
+| `DESK_DB_PATH` | `data/desk.sqlite` | SQLite database path (`data/` is gitignored) |
+
+Desk HTTP API:
+
+- `GET /` — terminal page
+- `GET /api/health` — service status, account id, watchlist, feed state
+- `GET /api/account` — account details, live `account_state`, derived `free_margin`/`margin_level`, positions, orders
+- `GET /api/instruments` — tradable instruments, active watchlist, watchlist conditions
+- `GET /api/candles?instrument=EURUSD&timeframe=H1&bars=720` — cached/synced bid candles in ascending order (`H1`, `H4`, `D1`; `bars` optional, 1–5000)
+- `GET /api/quotes` — latest quote snapshot
+- `WS /ws/quotes` — pushes `{"type": "quotes", ...}` every 0.5 s
+
+Candle history is cached in `data/desk.sqlite`; the service reads `max_candles_per_request` from `/limits` for pagination and paces candle requests to stay within the API's 2 requests/second limit. The desk is read-only: it never calls trading mutation endpoints.
+
+## Tests
 
 ```powershell
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-- `tests/test_signing.py`：官方签名测试向量（hex / PEM）、body_hash、幂等键
-- `tests/test_config.py`：.env 解析、地址校验、配置覆盖
-- `tests/test_market_data.py`：K 线时间区间、max_candles 解析
-- `tests/test_transport.py`：重试/退避/Retry-After、429 不自动重试、重定向不跟随
-- `tests/test_discovery.py`：Access Point 缓存与回退
-- `tests/test_mock_e2e.py`：启动本地 mock REST + WebSocket，运行真实的 `exness_minimal.py` 并校验每个请求签名
+- `tests/test_signing.py`: official signing test vector (hex / PEM), body_hash, idempotency key
+- `tests/test_config.py`: .env parsing, URL validation, configuration overrides
+- `tests/test_market_data.py`: candle time ranges, max_candles parsing
+- `tests/test_transport.py`: retries/backoff/Retry-After, no automatic retry on 429, no redirect following
+- `tests/test_discovery.py`: Access Point cache and fallback
+- `tests/test_mock_e2e.py`: starts a local mock REST + WebSocket server, runs the real `exness_minimal.py`, and verifies every request signature
+- `tests/test_session.py`: access-point resolution and rediscovery on failure
+- `tests/test_store.py`: SQLite instrument/conditions/candle storage
+- `tests/test_candles.py`: candle backfill, limits pagination, boundary filtering, incremental sync, throttling
+- `tests/test_quotes.py`: quote store and ticks feed subscribe/reconnect against a local WebSocket server
+- `tests/test_desk_service.py`: desk settings, account summary derivation, stale cache fallback
+- `tests/test_desk_api.py`: FastAPI routes, static assets, WebSocket quote pushes (needs `httpx`)
+- `tests/test_research_*.py`: research indicators, strategies, backtest, and data helpers
 
-## 约定
+## Quantitative research
 
-- 凭据只放在 `.env` 或环境变量，不进仓库、不打印、不写日志。
-- 时间一律用 UTC。
-- 当前只用到只读接口；下单等写接口在后续阶段加入，并会带幂等键与审计。
+The research entry point is `quant_research.py`; the core lives in `src/smart_trader/research/`:
+cached candles (`.cache/candles/`), no-lookahead bid/ask backtesting, candidate strategies and parameter grids, walk-forward splits, and Markdown/CSV reports.
 
-## 许可证
+```powershell
+python quant_research.py fetch --timeframe H1
+python quant_research.py run --timeframe H4 --no-fetch --output-dir research_h4
+python quant_research.py run --timeframe H1 --no-fetch --output-dir research
+```
+
+- `fetch` only touches read-only market-data endpoints, paginating and rate-limiting according to `/limits`.
+- `run` tops up the cache first by default; add `--no-fetch` to use the local cache only.
+- Initial reports and conclusions for H1/H4/D1 are in `research/FINDINGS.md` and `research*/strategy_report.md`.
+- The current backtest does not model overnight swap, commission, or slippage and must not be used directly as a basis for live trading.
+
+## Conventions
+
+- Credentials live only in `.env` or environment variables: never committed, printed, or logged.
+- All timestamps are UTC.
+- Only read-only endpoints are used so far; write endpoints such as order placement come in later stages with idempotency keys and auditing.
+- All documentation, comments, commit messages, and PR descriptions are written in English.
+
+## Third-party material
+
+- `src/smart_trader/desk/static/vendor/lightweight-charts.standalone.production.js` is TradingView Lightweight Charts v4.2.0, vendored under the Apache License 2.0 (license header preserved).
+- `doc/exness-api/` is a snapshot of the Exness Developer Portal documentation kept for local reference; it remains the property of Exness and is not project documentation.
+
+## License
 
 [Apache License 2.0](LICENSE)

@@ -1,4 +1,4 @@
-"""ticks WebSocket 订阅（websockets 同步客户端）。"""
+"""ticks WebSocket subscription (websockets sync client)."""
 from __future__ import annotations
 
 import json
@@ -27,11 +27,14 @@ def run_ticks(access_point: str, path: str, *, api_key: str, private_key: Ed2551
               on_other: Callable[[str], None] | None = None,
               on_closed: Callable[[str], None] | None = None,
               user_agent: str = USER_AGENT) -> int:
-    """连接 Exness ticks WebSocket 并订阅 instrument seconds 秒，返回收到的 tick 条数。
+    """Connect to the Exness ticks WebSocket and subscribe to `instrument` for `seconds` seconds;
+    returns the number of ticks received.
 
-    - 缺 websockets 依赖抛 ImportError；连接/握手失败抛底层异常。
-    - 连接中途被服务端关闭时调用 on_closed 并结束，不抛异常。
-    - handshake 按 GET 请求签名，path 与转发给服务器的完全一致。
+    - Raises ImportError when the websockets dependency is missing; connection/handshake failures
+      raise the underlying exception.
+    - When the server closes the connection mid-stream, on_closed is called and the function
+      returns without raising.
+    - The handshake is signed as a GET request; path matches what is sent to the server exactly.
     """
     from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect as ws_connect
@@ -48,7 +51,7 @@ def run_ticks(access_point: str, path: str, *, api_key: str, private_key: Ed2551
         max_size=2 ** 20,
     )
     ticks = 0
-    # websockets 17 的 connect() 需要作为上下文管理器使用（退出时自动关闭连接）
+    # websockets 17 requires connect() to be used as a context manager (closes the connection on exit)
     with connection_cm as connection:
         if on_connected is not None:
             on_connected(uri)
