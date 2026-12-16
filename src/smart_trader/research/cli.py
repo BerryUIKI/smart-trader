@@ -22,8 +22,20 @@ from .data import (
     cache_path,
     candle_request_limits,
     fetch_candles_cached,
+    format_time,
     load_bars,
     parse_time,
+)
+from .rolling import (
+    build_rolling_folds,
+    evaluate_rolling_candidates,
+    render_rolling_report,
+    select_rolling_by_family,
+    summarize_candidate_folds,
+    summarize_family_selections,
+    write_rolling_grid_csv,
+    write_rolling_reference_csv,
+    write_rolling_selected_csv,
 )
 from .search import (
     SplitBounds,
@@ -160,6 +172,93 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_rolling(args: argparse.Namespace) -> int:
+    bars_by_symbol = _load_universe(args)
+    if not bars_by_symbol:
+        raise ConfigError("no data available for rolling validation")
+
+    folds = build_rolling_folds(
+        parse_time(args.start),
+        parse_time(args.end),
+        train_months=args.train_months,
+        validation_months=args.validation_months,
+        test_months=args.test_months,
+        step_months=args.step_months,
+        anchored=args.anchored,
+    )
+    if not folds:
+        raise ConfigError(
+            "no complete rolling folds fit inside the data range; adjust --start/--end "
+            "or the train/validation/test window lengths"
+        )
+
+    step_months = args.test_months if args.step_months is None else args.step_months
+    periods_per_year = float(PERIODS_PER_YEAR[args.timeframe])
+    candidates = build_candidates()
+    print(f"rolling folds: {len(folds)}; evaluating {len(candidates)} candidates x "
+          f"{len(bars_by_symbol)} instruments ...")
+    evaluations = evaluate_rolling_candidates(
+        bars_by_symbol, candidates, folds, periods_per_year=periods_per_year,
+    )
+    selections = select_rolling_by_family(evaluations, folds)
+
+    reference = None
+    if args.reference:
+        reference = next(
+            (item for item in evaluations if item.candidate.label == args.reference), None,
+        )
+        if reference is None:
+            raise ConfigError(f"reference strategy not found: {args.reference}")
+    benchmark_candidate = Candidate("benchmark", "buy_and_hold", {}, buy_and_hold_signals)
+    benchmark = evaluate_rolling_candidates(
+        bars_by_symbol, [benchmark_candidate], folds, periods_per_year=periods_per_year,
+    )[0]
+
+    output_dir = Path(args.output_dir).expanduser().resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    write_rolling_grid_csv(evaluations, output_dir / "rolling_grid.csv")
+    write_rolling_selected_csv(selections, output_dir / "rolling_selected.csv")
+    write_rolling_reference_csv(reference, benchmark, output_dir / "rolling_reference.csv")
+    report = render_rolling_report(
+        evaluations=evaluations,
+        selections=selections,
+        folds=folds,
+        bars_by_symbol=bars_by_symbol,
+        timeframe=args.timeframe,
+        data_source="Exness Trader API v1.0.2 (read-only bid/ask candles)",
+        train_months=args.train_months,
+        validation_months=args.validation_months,
+        test_months=args.test_months,
+        step_months=step_months,
+        anchored=args.anchored,
+        reference=reference,
+        benchmark=benchmark,
+    )
+    (output_dir / "rolling_report.md").write_text(report, encoding="utf-8")
+
+    print("\nfold test windows:")
+    for fold in folds:
+        print(f"  fold {fold.index}: [{format_time(fold.val_end)}, {format_time(fold.test_end)})")
+    print("\nfamily test summary:")
+    for family, summary in sorted(summarize_family_selections(selections).items()):
+        print(
+            f"  {family}: mean test Sharpe={float(summary['mean_test_sharpe']):.2f}, "
+            f"positive test folds={int(summary['positive_test_folds'])}/{int(summary['folds_selected'])}"
+            f" (selected {int(summary['folds_selected'])}/{int(summary['folds_total'])}), "
+            f"mean test return={float(summary['mean_test_return']) * 100:.1f}%"
+        )
+    if reference is not None:
+        summary = summarize_candidate_folds(reference)
+        print(
+            f"\nreference {reference.candidate.label}: mean test Sharpe="
+            f"{float(summary['mean_test_sharpe']):.2f}, "
+            f"positive test folds={int(summary['positive_test_folds'])}/{int(summary['folds_total'])}, "
+            f"mean test return={float(summary['mean_test_return']) * 100:.1f}%"
+        )
+    print(f"\noutputs: {output_dir}")
+    return 0
+
+
 def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:
     def default(value):
         return argparse.SUPPRESS if suppress_defaults else value
@@ -196,6 +295,31 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--val-end", default=DEFAULT_VAL_END, help="validation set end time")
     run_parser.add_argument("--output-dir", default="research", help="output directory for the report and CSVs")
     run_parser.set_defaults(func=_cmd_run)
+
+    rolling_parser = subparsers.add_parser(
+        "rolling", help="run rolling walk-forward validation across multiple folds",
+    )
+    _add_common_options(rolling_parser, suppress_defaults=True)
+    rolling_parser.add_argument("--train-months", type=int, default=18, help="training window length in months")
+    rolling_parser.add_argument("--validation-months", type=int, default=6, help="validation window length in months")
+    rolling_parser.add_argument("--test-months", type=int, default=6, help="test window length in months")
+    rolling_parser.add_argument(
+        "--step-months", type=int, default=None,
+        help="fold step in months; defaults to --test-months",
+    )
+    rolling_parser.add_argument(
+        "--anchored", action="store_true",
+        help="grow training from the data start instead of using a fixed-length rolling window",
+    )
+    rolling_parser.add_argument(
+        "--reference", default="trend_sma/sma_50_200",
+        help="fixed candidate label to report across folds; pass an empty string to disable",
+    )
+    rolling_parser.add_argument(
+        "--output-dir", default="research_rolling",
+        help="output directory for the rolling report and CSVs",
+    )
+    rolling_parser.set_defaults(func=_cmd_rolling)
     return parser
 
 

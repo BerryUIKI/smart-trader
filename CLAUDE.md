@@ -55,9 +55,10 @@ Quantitative research commands (read-only market data; cached under `.cache/cand
 python quant_research.py fetch --timeframe H1
 python quant_research.py run --timeframe H4 --no-fetch --output-dir research_h4
 python quant_research.py run --timeframe H1 --no-fetch --output-dir research
+python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research_rolling_h4
 ```
 
-`run` writes `strategy_report.md`, `grid_summary.csv`, and `grid_symbols.csv`; initial findings are summarized in `research/FINDINGS.md`. The backtest uses bid/ask opening prices for spread costs and executes close-of-bar signals at the next bar's open; it does not model swap, commission, or slippage.
+`run` writes `strategy_report.md`, `grid_summary.csv`, and `grid_symbols.csv`; `rolling` writes `rolling_report.md`, `rolling_grid.csv`, `rolling_selected.csv`, and `rolling_reference.csv`. Initial findings are summarized in `research/FINDINGS.md`. The backtest uses bid/ask opening prices for spread costs and executes close-of-bar signals at the next bar's open; it does not model swap, commission, or slippage.
 
 There is no configured formatter, linter, or type checker.
 
@@ -92,7 +93,7 @@ The read-only terminal is `src/smart_trader/desk/`:
 - `static/`: dark single-page UI (`index.html`, `styles.css`, `app.js`) built on the vendored TradingView Lightweight Charts v4.2.0 (`static/vendor/lightweight-charts.standalone.production.js`, Apache-2.0). The page is display-only: account bar, Market Watch, candlestick chart (H1/H4/D1 tabs, local-time timezone shift, live bar updated from the selected symbol's bid), and read-only Toolbox tabs. Keep business logic in `DeskService`/`data/`, not in `app.py` or JavaScript.
 - `__main__.py`: `python -m smart_trader.desk [--env-file PATH] [--host HOST] [--port PORT]` loads config + desk settings and runs uvicorn.
 
-The quantitative research package is a separate layer under `src/smart_trader/research/`: `data.py` downloads and caches Exness bid/ask candles with `/limits`-driven pagination and rate limiting; `indicators.py` provides dependency-free rolling indicators; `strategies.py` defines the candidate signal generators (SMA trend, Donchian breakout, Bollinger/RSI mean reversion, time-series momentum); `backtest.py` implements event-driven no-lookahead execution with spread costs and metrics; `search.py` runs train/validation/test evaluation, family selection, and report/CSV generation; `cli.py` is driven by `quant_research.py`. Research code should remain standard-library-only unless a concrete need justifies a new dependency.
+The quantitative research package is a separate layer under `src/smart_trader/research/`: `data.py` downloads and caches Exness bid/ask candles with `/limits`-driven pagination and rate limiting; `indicators.py` provides dependency-free rolling indicators; `strategies.py` defines the candidate signal generators (SMA trend, Donchian breakout, Bollinger/RSI mean reversion, time-series momentum); `backtest.py` implements event-driven no-lookahead execution with spread costs and metrics; `search.py` runs the fixed train/validation/test evaluation, family selection, and report/CSV generation; `rolling.py` builds multi-fold rolling/anchored walk-forward windows, reselects each family per fold, and writes rolling reports/CSVs; `cli.py` is driven by `quant_research.py`. Research code should remain standard-library-only unless a concrete need justifies a new dependency.
 
 Trading mutations under `/v1/trading/accounts/` are asynchronous: an HTTP 202 ACK returns `operation_id` and `client_request_id`, while the final result arrives as a `transaction_event` on `/v1/server-events/accounts/{id}/ws/events` or via `GET .../operations/{operation_id}` (retained 24 hours). Correlate ACKs, events, and operation status with `client_request_id`, which echoes the idempotency key. The current client has not implemented this execution flow.
 

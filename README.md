@@ -116,11 +116,13 @@ cached candles (`.cache/candles/`), no-lookahead bid/ask backtesting, candidate 
 python quant_research.py fetch --timeframe H1
 python quant_research.py run --timeframe H4 --no-fetch --output-dir research_h4
 python quant_research.py run --timeframe H1 --no-fetch --output-dir research
+python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research_rolling_h4
 ```
 
 - `fetch` only touches read-only market-data endpoints, paginating and rate-limiting according to `/limits`.
 - `run` tops up the cache first by default; add `--no-fetch` to use the local cache only.
-- Initial reports and conclusions for H1/H4/D1 are in `research/FINDINGS.md` and `research*/strategy_report.md`.
+- `rolling` runs multi-fold rolling walk-forward validation. Defaults are an 18-month training window, 6-month validation window, 6-month test window, and 6-month step; each fold selects parameters using only that fold's train/validation data. Use `--anchored` for a growing training window or adjust `--train-months`, `--validation-months`, `--test-months`, and `--step-months`.
+- Initial reports and conclusions for H1/H4/D1 are in `research/FINDINGS.md` and `research*/strategy_report.md`; rolling results are in `research_rolling_h4/rolling_report.md` and `research_rolling_h1/rolling_report.md`.
 - The current backtest does not model overnight swap, commission, or slippage and must not be used directly as a basis for live trading.
 
 ## Conventions
