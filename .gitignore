@@ -12,3 +12,10 @@ private.pem
 # Python
 __pycache__/
 *.pyc
+
+# 测试 / 构建产物
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
