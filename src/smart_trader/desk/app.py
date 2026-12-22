@@ -193,6 +193,19 @@ def create_app(service: DeskService) -> FastAPI:
 
         return _trading_response(call)
 
+    # -- strategy runner ---------------------------------------------------
+    @app.get("/api/runner/status")
+    def runner_status():
+        return _trading_response(lambda: service.runner_status())
+
+    @app.post("/api/runner/run")
+    def runner_run():
+        return _trading_response(lambda: service.runner_run())
+
+    @app.post("/api/runner/report")
+    def runner_report():
+        return _trading_response(lambda: service.runner_report())
+
     @app.websocket("/ws/trading")
     async def trading_ws(websocket: WebSocket):
         await websocket.accept()

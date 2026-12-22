@@ -17,34 +17,22 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Callable
 
 from ..exness.errors import ApiError, ConfigError, TransportError, format_api_error
 from .audit import RiskAuditLog
 from .config import RiskSettings
+from .pricing import (
+    dec as _dec,
+    margin_for,
+    num as _num,
+    quote_price,
+    quote_to_account_rate,
+)
 
 RISK_ACTIONS = ("open_position", "place_order")
 ALWAYS_ALLOWED = ("close_position", "cancel_order", "sltp_order")
-
-
-def _dec(value) -> Decimal | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
-    return number if number.is_finite() else None
-
-
-def _num(value: Decimal | None) -> str | None:
-    if value is None:
-        return None
-    text = format(value, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return "0" if text in ("", "-0") else text
 
 
 def _pct(value: Decimal) -> str:
@@ -158,72 +146,6 @@ class RiskEngine:
             "orders": orders,
         }
 
-    @staticmethod
-    def _quote_price(quote, side: str | None) -> Decimal | None:
-        if not isinstance(quote, dict):
-            return None
-        if side == "buy":
-            return _dec(quote.get("ask"))
-        if side == "sell":
-            return _dec(quote.get("bid"))
-        bid, ask = _dec(quote.get("bid")), _dec(quote.get("ask"))
-        if bid is not None and ask is not None:
-            return (bid + ask) / Decimal("2")
-        return bid if bid is not None else ask
-
-    def _quote_to_account_rate(self, instrument: str, side: str | None, conditions: dict,
-                               quotes: dict, account_currency: str) -> Decimal | None:
-        quote_currency = conditions.get("quote_currency")
-        if not account_currency or not quote_currency:
-            return None
-        if quote_currency == account_currency:
-            return Decimal("1")
-        if conditions.get("base_currency") == account_currency:
-            # quote -> base: Buy selection = 1/bid, Sell selection = 1/ask
-            quote = quotes.get(instrument)
-            price = _dec((quote or {}).get("bid") if side == "buy" else (quote or {}).get("ask"))
-            if price is not None and price > 0:
-                return Decimal("1") / price
-        return None
-
-    def _margin_rate(self, instrument: str, side: str | None, conditions: dict, quotes: dict,
-                     account_currency: str) -> Decimal | None:
-        margin_currency = conditions.get("margin_currency") or conditions.get("quote_currency")
-        if not account_currency or not margin_currency:
-            return None
-        if margin_currency == account_currency:
-            return Decimal("1")
-        quote = quotes.get(instrument)
-        if margin_currency == conditions.get("base_currency") and conditions.get("quote_currency") == account_currency:
-            rate = self._quote_price(quote, side)
-            return rate if rate is not None and rate > 0 else None
-        if margin_currency == conditions.get("quote_currency") and conditions.get("base_currency") == account_currency:
-            price = _dec((quote or {}).get("bid") if side == "buy" else (quote or {}).get("ask"))
-            return Decimal("1") / price if price is not None and price > 0 else None
-        return None
-
-    def _margin_for(self, instrument: str, volume: Decimal, price: Decimal, side: str | None,
-                    conditions: dict, quotes: dict, account_currency: str, leverage: Decimal | None) -> Decimal | None:
-        contract_size = _dec(conditions.get("contract_size"))
-        if contract_size is None or volume is None or price is None:
-            return None
-        margin_rate = self._margin_rate(instrument, side, conditions, quotes, account_currency)
-        if margin_rate is None:
-            return None
-        calc_mode = str(conditions.get("calc_mode") or "").lower()
-        margin_percent = _dec(conditions.get("margin_percent"))
-        if calc_mode in ("forex_no_leverage", "cfd"):
-            if margin_percent is None:
-                return None
-            margin_pct = margin_percent / Decimal("100")
-        else:  # forex, cfd_leverage and unknown modes use account leverage
-            if leverage is None or leverage <= 0:
-                return None
-            margin_pct = Decimal("1") / leverage
-        if calc_mode in ("cfd", "cfd_leverage"):
-            return volume * contract_size * price * margin_rate * margin_pct
-        return volume * contract_size * margin_rate * margin_pct
-
     def _positions_notional(self, positions: list[dict], quotes: dict, account_currency: str) -> tuple[Decimal, bool]:
         total = Decimal("0")
         complete = True
@@ -238,8 +160,8 @@ class RiskEngine:
                 continue
             volume = _dec(position.get("volume"))
             contract_size = _dec(conditions.get("contract_size"))
-            price = self._quote_price(quotes.get(instrument), None)
-            rate = self._quote_to_account_rate(instrument, None, conditions, quotes, account_currency)
+            price = quote_price(quotes.get(instrument), None)
+            rate = quote_to_account_rate(instrument, None, conditions, quotes, account_currency)
             if volume is None or contract_size is None or price is None or rate is None:
                 complete = False
                 continue
@@ -329,7 +251,7 @@ class RiskEngine:
             add(f"Trading is disabled for {instrument}")
 
         quote = quotes.get(instrument) if isinstance(quotes, dict) else None
-        market_price = self._quote_price(quote, side)
+        market_price = quote_price(quote, side)
         if not isinstance(quote, dict):
             add(f"No quote available for {instrument or '?'}")
             metrics["quote_age_s"] = None
@@ -362,7 +284,7 @@ class RiskEngine:
                     add("Take profit must be below the entry price for a sell order")
 
         contract_size = _dec(conditions.get("contract_size"))
-        quote_rate = self._quote_to_account_rate(instrument, side, conditions, quotes, ctx["currency"])
+        quote_rate = quote_to_account_rate(instrument, side, conditions, quotes, ctx["currency"])
         if self.settings.max_risk_per_trade_pct > 0 and sl is not None and entry is not None and volume is not None:
             if contract_size is None:
                 add(f"Cannot compute trade risk: contract size is unavailable for {instrument}")
@@ -433,7 +355,7 @@ class RiskEngine:
                     )
 
         if volume is not None and entry is not None:
-            new_margin = self._margin_for(
+            new_margin = margin_for(
                 instrument, volume, entry, side, conditions, quotes, ctx["currency"], ctx["leverage"]
             )
             metrics["new_margin"] = _num(new_margin)

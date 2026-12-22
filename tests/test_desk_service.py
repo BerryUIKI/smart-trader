@@ -1,4 +1,6 @@
 from dataclasses import replace
+from datetime import datetime, timezone
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,8 @@ from smart_trader.exness.config import Config
 from smart_trader.exness.errors import ApiError, ConfigError
 from smart_trader.exness.signing import TEST_VECTOR, load_signing_key
 from smart_trader.risk.config import RiskSettings
+from smart_trader.runner.config import RunnerSettings
+from smart_trader.runner.strategies import load_strategy_specs
 
 
 class FakeConfig:
@@ -36,7 +40,7 @@ class FakeSession:
         raise AssertionError(f"unexpected path: {path_with_query}")
 
 
-def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None):
+def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None, runner_settings=None):
     session = FakeSession(responses)
     settings = DeskSettings(
         db_path=tmp_path / "desk.sqlite",
@@ -53,7 +57,13 @@ def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None):
     )
     store = Store(settings.db_path)
     risk_settings = risk_settings or RiskSettings(kill_switch_file=tmp_path / "KILL_SWITCH")
-    service = DeskService(config, settings, store=store, session=session, risk_settings=risk_settings)
+    runner_settings = runner_settings or RunnerSettings(
+        db_path=tmp_path / "runner.sqlite", report_path=tmp_path / "runner_report.md",
+    )
+    service = DeskService(
+        config, settings, store=store, session=session, risk_settings=risk_settings,
+        runner_settings=runner_settings,
+    )
     return service, session, store
 
 
@@ -269,3 +279,81 @@ def test_trading_history_and_reconcile_payloads(tmp_path):
     assert service.trading_history("deals")["count"] == 1
     assert service.trading_history("deals")["items"][0]["deal"]["deal_id"] == "501"
     assert service.trading_history("orders") == {"kind": "orders", "items": [], "count": 0}
+
+
+def hourly_candles(count=70):
+    step = 3600
+    now_s = int(time.time())
+    current_open = now_s - (now_s % step)
+    last_closed_open = current_open - step
+    start, end = 1.05, 1.10
+    delta = (end - start) / (count - 1)
+    candles = []
+    for index in range(count):
+        close = start + delta * index
+        open_price = close - delta
+        ts = last_closed_open - (count - 1 - index) * step
+        candles.append({
+            "time": datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "open": f"{open_price:.6f}",
+            "high": f"{close + 0.0005:.6f}",
+            "low": f"{open_price - 0.0005:.6f}",
+            "close": f"{close:.6f}",
+            "volume": "100",
+        })
+    return candles
+
+
+def test_runner_status_manual_run_report_and_reset(tmp_path):
+    conditions = {
+        "instrument": "EURUSD", "base_currency": "EUR", "quote_currency": "USD",
+        "margin_currency": "EUR", "calc_mode": "forex", "contract_size": "100000",
+        "margin_percent": "1", "point_digits": 5, "volume_min": "0.01",
+        "volume_step": "0.01", "volume_max": "100", "trade_mode": "enabled",
+    }
+    runner_settings = RunnerSettings(
+        enabled=False, mode="paper",
+        strategies=load_strategy_specs(["EURUSD:H1:trend_sma/sma_10_50"]),
+        db_path=tmp_path / "runner.sqlite",
+        report_path=tmp_path / "runner_report.md",
+        lookback_bars=200,
+    )
+    service, _, _ = make_service(tmp_path, {
+        "/instruments?": {"instruments": ["EURUSD"]},
+        "/conditions": conditions,
+        "/limits": {"limits": {"rest": {"methods": [
+            {"api_operation_id": "getCandleHistory", "limits": {"max_candles_per_request": 1000}},
+        ]}}},
+        "/candles?": {"candles": hourly_candles()},
+    }, runner_settings=runner_settings)
+    service.quotes.update_tick({"instrument": "EURUSD", "bid": 1.1000, "ask": 1.1002})
+
+    status = service.runner_status()
+    assert status["mode"] == "paper" and status["enabled"] is False
+    assert len(status["strategies"]) == 1
+    assert status["paper"]["stats"]["equity"] == "3000"
+    assert status["paper"]["stats"]["trades"] == 0
+
+    summary = service.runner_run()
+    assert summary["evaluated"] == 1
+    assert summary["errors"] == []
+    decision = summary["actions"][0]
+    assert decision["action"] == "open" and decision["approved"] is True
+    assert decision["volume"] == "0.04"
+
+    status = service.runner_status()
+    assert len(status["positions"]) == 1
+    assert status["positions"][0]["instrument"] == "EURUSD"
+    assert status["positions"][0]["side"] == "buy"
+    assert status["strategies"][0]["last_action"] == "open"
+
+    report = service.runner_report()
+    assert (tmp_path / "runner_report.md").exists()
+    assert report["path"] == str(tmp_path / "runner_report.md")
+    assert "## Paper account (simulated)" in report["markdown"]
+    assert "trend_sma/sma_10_50" in report["markdown"]
+
+    reset = service.runner_reset()
+    assert reset["positions"] == []
+    assert service.runner_status()["decisions"] == []
+    assert service.runner_status()["paper"]["stats"]["trades"] == 0

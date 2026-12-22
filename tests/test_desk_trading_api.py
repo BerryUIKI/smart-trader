@@ -48,6 +48,23 @@ class FakeTradingService:
             "snapshot": {"ok": True, "positions": 1, "orders": 0},
             "history": {"ok": True, "deals": {"fetched": 1}, "orders": {"fetched": 0}},
         }
+        self.runner_payload = {
+            "enabled": False, "mode": "paper", "running": False, "interval_s": 15.0,
+            "limits": {"risk_per_trade_pct": "0.5"},
+            "strategies": [{"key": "EURUSD:H1:test/custom", "label": "test/custom"}],
+            "paper": {"stats": {"equity": "3000"}}, "positions": [], "decisions": [],
+            "decision_counts": {"total": 0, "approved": 0, "rejected": 0},
+            "last_run_at": None, "last_error": None,
+            "report_path": "data/runner_report.md", "checked_at": 1.0,
+        }
+        self.runner_run_payload = {
+            "ran_at": 1.0, "mode": "paper", "evaluated": 0, "actions": [], "closed": [], "errors": [],
+        }
+        self.runner_report_payload = {
+            "path": "data/runner_report.md",
+            "markdown": "# SmartTrader Strategy Runner Report",
+            "generated_at": 1.0,
+        }
 
     def start(self):
         pass
@@ -102,6 +119,15 @@ class FakeTradingService:
 
     def set_kill_switch(self, active, reason=None):
         return self._data_result("set_kill_switch", (active, reason), self.risk_payload)
+
+    def runner_status(self):
+        return self._data_result("runner_status", (), self.runner_payload)
+
+    def runner_run(self):
+        return self._data_result("runner_run", (), self.runner_run_payload)
+
+    def runner_report(self):
+        return self._data_result("runner_report", (), self.runner_report_payload)
 
 
 def test_trading_state_endpoint():
@@ -304,3 +330,35 @@ def test_risk_rejected_maps_to_400_with_reasons():
         assert body["reasons"] == ["Stop loss is required", "Kill switch is active: new orders are blocked"]
         assert "Stop loss is required" in body["error"]
         assert "Risk check rejected" in body["error"]
+
+
+def test_runner_routes():
+    service = FakeTradingService()
+    app = create_app(service)
+    with TestClient(app) as client:
+        status = client.get("/api/runner/status")
+        assert status.status_code == 200
+        assert status.json()["mode"] == "paper"
+        assert status.json()["strategies"][0]["label"] == "test/custom"
+        assert service.calls[-1] == ("runner_status", ())
+
+        run = client.post("/api/runner/run")
+        assert run.status_code == 200
+        assert run.json()["evaluated"] == 0
+        assert service.calls[-1] == ("runner_run", ())
+
+        report = client.post("/api/runner/report")
+        assert report.status_code == 200
+        assert report.json()["path"] == "data/runner_report.md"
+        assert "Strategy Runner Report" in report.json()["markdown"]
+        assert service.calls[-1] == ("runner_report", ())
+
+        service.error = ConfigError("Runner demo mode requires RUNNER_ENABLED=1")
+        blocked = client.post("/api/runner/run")
+        assert blocked.status_code == 400
+        assert "RUNNER_ENABLED=1" in blocked.json()["error"]
+
+        service.error = ApiError(503, 2, "SYSTEM_TEMPORARY_UNAVAILABLE")
+        unavailable = client.get("/api/runner/status")
+        assert unavailable.status_code == 502
+        assert "HTTP 503" in unavailable.json()["error"]

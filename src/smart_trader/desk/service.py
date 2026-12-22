@@ -20,6 +20,10 @@ from ..exness.transport import ExnessClient
 from ..risk.audit import RiskAuditLog
 from ..risk.config import RiskSettings, load_risk_settings
 from ..risk.engine import RiskEngine
+from ..runner.config import RunnerSettings, load_runner_settings
+from ..runner.paper import PaperBroker
+from ..runner.runner import RunnerThread, StrategyRunner
+from ..runner.store import RunnerStore
 from ..trading.audit import TradingAuditLog
 from ..trading.client import TradingClient
 from ..trading.events import EventsFeed
@@ -45,7 +49,8 @@ class DeskService:
     def __init__(self, config: Config, settings: DeskSettings, *, store: Store | None = None,
                  session: ExnessSession | None = None, client: ExnessClient | None = None,
                  cache: AccessPointCache | None = None,
-                 risk_settings: RiskSettings | None = None):
+                 risk_settings: RiskSettings | None = None,
+                 runner_settings: RunnerSettings | None = None):
         self.config = config
         self.settings = settings
         self.store = store or Store(settings.db_path)
@@ -78,10 +83,43 @@ class DeskService:
             enabled=settings.trading_enabled, client=self.trading_client,
             risk=self.risk, history=self.history,
         )
+        self.runner_settings = runner_settings or load_runner_settings(
+            env_file, base_dir=env_file.parent
+        )
+        self.runner_store = RunnerStore(self.runner_settings.db_path)
+        quotes_provider = lambda: self.quotes.snapshot().get("quotes", {})  # noqa: E731
+        self.paper = PaperBroker(
+            self.runner_settings.db_path,
+            initial_balance=self.runner_settings.initial_balance,
+            currency=self.runner_settings.paper_currency,
+            leverage=self.runner_settings.paper_leverage,
+            catalog=self.catalog,
+            quotes_provider=quotes_provider,
+        )
+        self.paper_risk = RiskEngine(
+            self.risk_settings,
+            catalog=self.catalog,
+            quotes_provider=quotes_provider,
+            state=None,
+            account_provider=self.paper.account_summary,
+            audit=self.risk_audit,
+        )
+        self.runner = StrategyRunner(
+            self.runner_settings,
+            catalog=self.catalog,
+            candles=self.candles,
+            quotes_provider=quotes_provider,
+            store=self.runner_store,
+            paper=self.paper,
+            risk=self.paper_risk,
+            trading=self.trading,
+            account_provider=self.account_summary,
+        )
         self.watchlist: list[str] = []
         self._feed: TicksFeed | None = None
         self._events_feed: EventsFeed | None = None
         self._reconcile_thread: threading.Thread | None = None
+        self._runner_thread: RunnerThread | None = None
         self._reconcile_error: str | None = None
         self._started = False
         self._account_lock = threading.Lock()
@@ -90,7 +128,7 @@ class DeskService:
         self._account_details: dict | None = None
 
     # -- lifecycle --------------------------------------------------------
-    def start(self) -> None:
+    def start(self, *, auto_runner: bool = True) -> None:
         if self._started:
             return
         self.session.connect()
@@ -115,6 +153,9 @@ class DeskService:
             target=self._startup_reconcile, name="startup-reconcile", daemon=True
         )
         self._reconcile_thread.start()
+        if auto_runner and self.runner_settings.enabled:
+            self._runner_thread = RunnerThread(self.runner, self.runner_settings.interval_s)
+            self._runner_thread.start()
         self._started = True
 
     def _startup_reconcile(self) -> None:
@@ -125,6 +166,9 @@ class DeskService:
             self._reconcile_error = f"{type(error).__name__}: {error}"
 
     def stop(self) -> None:
+        if self._runner_thread is not None:
+            self._runner_thread.stop()
+            self._runner_thread = None
         if self._events_feed is not None:
             self._events_feed.stop()
             self._events_feed = None
@@ -220,6 +264,19 @@ class DeskService:
     def set_kill_switch(self, active: bool, reason: str | None = None) -> dict:
         self.risk.set_kill_switch(bool(active), reason)
         return self.risk.status()
+
+    # -- strategy runner --------------------------------------------------
+    def runner_status(self) -> dict:
+        return self.runner.status()
+
+    def runner_run(self) -> dict:
+        return self.runner.run_once()
+
+    def runner_report(self) -> dict:
+        return self.runner.write_report()
+
+    def runner_reset(self) -> dict:
+        return self.runner.reset()
 
     def _details(self) -> dict:
         with self._account_lock:

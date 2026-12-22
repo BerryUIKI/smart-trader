@@ -211,6 +211,38 @@ table.data td { padding: 5px 10px; border-bottom: 1px solid rgba(35, 41, 54, 0.5
 .ks-btn:hover { color: var(--text); border-color: var(--accent); }
 .ks-btn.active { color: #fff; background: rgba(239, 83, 80, 0.25); border-color: var(--down); }
 
+.runner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.runner-info { font-family: var(--mono); }
+.runner-actions { display: flex; gap: 6px; }
+.runner-stats {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  white-space: normal;
+  line-height: 1.45;
+}
+.runner-error { padding: 6px 10px; font-size: 11px; color: #ff9c9c; border-bottom: 1px solid var(--border); }
+.runner-section {
+  padding: 6px 10px 4px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
 .action-btn {
   background: transparent;
   border: 1px solid var(--border);

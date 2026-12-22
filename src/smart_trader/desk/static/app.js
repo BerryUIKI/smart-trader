@@ -39,6 +39,21 @@
       decisions: [],
     },
     historyDeals: [],
+    runner: {
+      enabled: false,
+      mode: 'paper',
+      running: false,
+      interval_s: 0,
+      limits: {},
+      strategies: [],
+      paper: null,
+      positions: [],
+      decisions: [],
+      decision_counts: {},
+      last_run_at: null,
+      last_error: null,
+      report_path: '',
+    },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -70,6 +85,14 @@
     if (!value) return '—';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString([], { hour12: false });
+  }
+
+  function fmtUtc(ts) {
+    if (ts === null || ts === undefined) return '—';
+    const date = new Date(Number(ts) * 1000);
+    return Number.isNaN(date.getTime())
+      ? '—'
+      : `${date.toISOString().slice(0, 19).replace('T', ' ')}Z`;
   }
 
   function showBanner(message) {
@@ -277,6 +300,13 @@
     $('count-orders').textContent = String(orders.length);
     if ($('count-deals')) $('count-deals').textContent = String(deals.length);
     if ($('count-history')) $('count-history').textContent = String(operations.length);
+    if ($('count-strategies')) {
+      $('count-strategies').textContent = String(((state.runner && state.runner.strategies) || []).length);
+    }
+    if (tab === 'runner') {
+      renderRunner(container);
+      return;
+    }
     if (!data && !tradingHasSnapshot()) {
       const loading = document.createElement('div');
       loading.className = 'empty';
@@ -361,6 +391,114 @@
           ];
         }),
       ));
+    }
+  }
+
+  function runnerButton(label, action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'action-btn';
+    button.textContent = label;
+    button.dataset.action = action;
+    return button;
+  }
+
+  function renderRunner(container) {
+    const runner = state.runner || {};
+    const mode = runner.mode || 'paper';
+    const header = document.createElement('div');
+    header.className = 'runner-bar';
+    const info = document.createElement('span');
+    info.className = 'runner-info';
+    info.textContent =
+      `Mode: ${mode} · Auto: ${runner.enabled ? 'on' : 'off'} · ` +
+      `Interval: ${runner.interval_s ?? '—'}s · Last run: ${runner.last_run_at ? fmtUtc(runner.last_run_at) : 'never'}`;
+    const actions = document.createElement('span');
+    actions.className = 'runner-actions';
+    actions.append(runnerButton('Run now', 'runner-run'), runnerButton('Write report', 'runner-report'));
+    header.append(info, actions);
+    container.appendChild(header);
+    if (runner.last_error) {
+      const error = document.createElement('div');
+      error.className = 'runner-error';
+      error.textContent = runner.last_error;
+      container.appendChild(error);
+    }
+    const paper = runner.paper && runner.paper.stats ? runner.paper.stats : null;
+    if (paper) {
+      const stats = document.createElement('div');
+      stats.className = 'runner-stats';
+      const pct = (value) => (value === null || value === undefined ? '—' : `${value}%`);
+      stats.textContent =
+        `Paper ${paper.currency || ''} · equity ${fmtMoney(paper.equity)} · balance ${fmtMoney(paper.balance)} · ` +
+        `free ${fmtMoney(paper.free_margin)} · return ${pct(paper.total_return_pct)} · ` +
+        `max DD ${pct(paper.max_drawdown_pct)} · trades ${paper.trades ?? 0} · open ${paper.open_positions ?? 0} · ` +
+        `win ${pct(paper.win_rate_pct)}`;
+      container.appendChild(stats);
+    }
+    const section = (title) => {
+      const element = document.createElement('div');
+      element.className = 'runner-section';
+      element.textContent = title;
+      return element;
+    };
+    const strategies = runner.strategies || [];
+    container.appendChild(section('Strategies'));
+    if (strategies.length) {
+      container.appendChild(buildTable(
+        ['Strategy', 'Symbol', 'TF', 'Last bar', 'Signal', 'Action', 'Last run', 'Error'],
+        strategies.map((item) => [
+          item.label, item.symbol, item.timeframe,
+          item.last_bar_ts ? fmtUtc(item.last_bar_ts) : '—',
+          item.last_signal, item.last_action,
+          item.last_run_at ? fmtUtc(item.last_run_at) : '—',
+          item.last_error,
+        ]),
+      ));
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No strategies configured. Set RUNNER_STRATEGIES=SYMBOL:TIMEFRAME:FAMILY/NAME.';
+      container.appendChild(empty);
+    }
+    const positions = runner.positions || [];
+    if (positions.length) {
+      container.appendChild(section('Runner positions'));
+      if (mode === 'demo') {
+        container.appendChild(buildTable(
+          ['Strategy', 'Symbol', 'Position', 'Side', 'Volume', 'Status', 'Operation'],
+          positions.map((position) => [
+            position.strategy, position.instrument, position.position_id, position.side,
+            position.volume, position.status, position.operation_id,
+          ]),
+        ));
+      } else {
+        container.appendChild(buildTable(
+          ['#', 'Strategy', 'Symbol', 'Side', 'Volume', 'Entry', 'SL', 'TP', 'Unrealized'],
+          positions.map((position) => [
+            position.position_id, position.strategy, position.instrument, position.side,
+            position.volume, position.entry_price, position.stop_loss_price,
+            position.take_profit_price, position.unrealized_profit,
+          ]),
+        ));
+      }
+    }
+    const decisions = runner.decisions || [];
+    container.appendChild(section('Recent decisions'));
+    if (decisions.length) {
+      container.appendChild(buildTable(
+        ['Time', 'Strategy', 'Signal', 'Action', 'OK', 'Vol', 'Price', 'Reasons', 'Ref'],
+        decisions.slice(0, 25).map((decision) => [
+          fmtUtc(decision.ts), decision.strategy, decision.signal, decision.action,
+          decision.approved ? 'yes' : 'no', decision.volume, decision.price,
+          (decision.reasons || []).join('; '), decision.reference,
+        ]),
+      ));
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No runner decisions yet.';
+      container.appendChild(empty);
     }
   }
 
@@ -575,7 +713,7 @@
     try {
       const data = await tradingRequest('/api/trading/state', { cache: 'no-store' });
       applyTradingState({ type: 'trading_state', ...data });
-      await Promise.all([refreshRisk(), refreshHistory()]);
+      await Promise.all([refreshRisk(), refreshHistory(), refreshRunner()]);
     } catch (error) {
       setTicketMessage(`Trading state unavailable: ${error.message || error}`, 'error');
     }
@@ -666,6 +804,49 @@
       await refreshTradingState();
     } catch (error) {
       setTicketMessage(`Reconcile failed: ${error.message || error}`, 'error');
+    }
+  }
+
+  // -- strategy runner ---------------------------------------------------
+  async function refreshRunner() {
+    try {
+      const data = await tradingRequest('/api/runner/status', { cache: 'no-store' });
+      state.runner = data || state.runner;
+      if ($('count-strategies')) {
+        $('count-strategies').textContent = String(((state.runner && state.runner.strategies) || []).length);
+      }
+      if (state.toolboxTab === 'runner') renderToolbox();
+    } catch (error) {
+      // Informational panel: keep the last known runner status.
+    }
+  }
+
+  async function runRunnerNow() {
+    setTicketMessage('Running strategies…', 'ok');
+    try {
+      const data = await tradingRequest('/api/runner/run', { method: 'POST' });
+      const actions = data.actions || [];
+      const approved = actions.filter((item) => item.approved).length;
+      const errors = data.errors || [];
+      setTicketMessage(
+        `Runner (${data.mode}): evaluated ${data.evaluated || 0}, actions ${actions.length} ` +
+        `(${approved} approved), closed ${(data.closed || []).length}` +
+        (errors.length ? `, errors ${errors.length}: ${errors[0].error || errors[0]}` : ''),
+        errors.length && !actions.length ? 'error' : 'ok',
+      );
+      await refreshRunner();
+    } catch (error) {
+      setTicketMessage(`Runner failed: ${error.message || error}`, 'error');
+    }
+  }
+
+  async function writeRunnerReport() {
+    try {
+      const data = await tradingRequest('/api/runner/report', { method: 'POST' });
+      setTicketMessage(`Runner report written: ${data.path}`, 'ok');
+      await refreshRunner();
+    } catch (error) {
+      setTicketMessage(`Report failed: ${error.message || error}`, 'error');
     }
   }
 
@@ -805,6 +986,8 @@
       if (dataset.action === 'close-position') await closePositionAction(dataset);
       else if (dataset.action === 'cancel-order') await cancelOrderAction(dataset.id);
       else if (dataset.action === 'modify-order') await modifyOrderAction(dataset);
+      else if (dataset.action === 'runner-run') await runRunnerNow();
+      else if (dataset.action === 'runner-report') await writeRunnerReport();
     } catch (error) {
       setTicketMessage(`Request failed: ${error.message || error}`, 'error');
     }
@@ -1068,9 +1251,11 @@
     refreshTradingState();
     refreshRisk();
     refreshHistory();
+    refreshRunner();
     setInterval(refreshAccount, ACCOUNT_REFRESH_MS);
     setInterval(refreshRisk, 5000);
     setInterval(refreshHistory, 5000);
+    setInterval(refreshRunner, 10000);
 
     try {
       const response = await fetch('/api/instruments');
