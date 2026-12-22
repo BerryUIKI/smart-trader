@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from smart_trader.desk.app import create_app
 from smart_trader.exness.errors import ApiError, ConfigError
+from smart_trader.risk.engine import RiskRejected
 
 
 class FakeConfig:
@@ -28,6 +29,24 @@ class FakeTradingService:
             "request_type": "open_position", "request": {}, "error_code": None,
             "error_message": None, "error_description": None,
             "created_at": 1.0, "updated_at": 1.0, "duplicate": False,
+        }
+        self.risk_payload = {
+            "enabled": True,
+            "kill_switch": {"active": False, "file": "data/KILL_SWITCH", "reason": None},
+            "limits": {"require_stop_loss": True, "require_take_profit": True},
+            "metrics": {"equity": "3000", "open_positions": 1},
+            "decisions": [],
+            "checked_at": 1.0,
+        }
+        self.history_payload = {
+            "kind": "deals", "count": 1,
+            "items": [{"event_time": "2026-12-22T10:00:00Z", "deal": {"deal_id": "501"}}],
+        }
+        self.reconcile_payload = {
+            "reconciled_at": 1.0,
+            "operations": {"checked": 0, "errors": []},
+            "snapshot": {"ok": True, "positions": 1, "orders": 0},
+            "history": {"ok": True, "deals": {"fetched": 1}, "orders": {"fetched": 0}},
         }
 
     def start(self):
@@ -65,6 +84,24 @@ class FakeTradingService:
 
     def trading_operation_status(self, operation_id):
         return self._result("operation_status", (operation_id,))
+
+    def _data_result(self, name, args, payload):
+        self.calls.append((name, args))
+        if self.error is not None:
+            raise self.error
+        return dict(payload)
+
+    def trading_history(self, kind="deals", limit=100):
+        return self._data_result("trading_history", (kind, limit), self.history_payload)
+
+    def trading_reconcile(self, days=None):
+        return self._data_result("trading_reconcile", (days,), self.reconcile_payload)
+
+    def risk_status(self):
+        return self._data_result("risk_status", (), self.risk_payload)
+
+    def set_kill_switch(self, active, reason=None):
+        return self._data_result("set_kill_switch", (active, reason), self.risk_payload)
 
 
 def test_trading_state_endpoint():
@@ -165,3 +202,105 @@ def test_trading_websocket_pushes_state():
             assert message["type"] == "trading_state"
             assert message["enabled"] is True
             assert message["positions"][0]["position_id"] == "77"
+
+
+def test_history_and_reconcile_routes():
+    service = FakeTradingService()
+    app = create_app(service)
+    with TestClient(app) as client:
+        history = client.get("/api/trading/history", params={"kind": "orders", "limit": 25})
+        assert history.status_code == 200
+        assert history.json()["items"][0]["deal"]["deal_id"] == "501"
+        assert service.calls[-1] == ("trading_history", ("orders", 25))
+
+        default_history = client.get("/api/trading/history")
+        assert default_history.status_code == 200
+        assert service.calls[-1] == ("trading_history", ("deals", 100))
+
+        reconciled = client.post("/api/trading/reconcile", params={"days": 14})
+        assert reconciled.status_code == 200
+        assert reconciled.json()["snapshot"]["ok"] is True
+        assert service.calls[-1] == ("trading_reconcile", (14,))
+
+        default_reconcile = client.post("/api/trading/reconcile")
+        assert default_reconcile.status_code == 200
+        assert service.calls[-1] == ("trading_reconcile", (None,))
+
+        assert client.get("/api/trading/history", params={"limit": 0}).status_code == 422
+        assert client.get("/api/trading/history", params={"limit": 501}).status_code == 422
+        assert client.post("/api/trading/reconcile", params={"days": 0}).status_code == 422
+        assert client.post("/api/trading/reconcile", params={"days": 31}).status_code == 422
+
+        service.error = ConfigError("kind must be 'deals' or 'orders'")
+        bad_kind = client.get("/api/trading/history", params={"kind": "bogus"})
+        assert bad_kind.status_code == 400
+        assert "kind must be" in bad_kind.json()["error"]
+
+        service.error = ApiError(503, 2, "SYSTEM_TEMPORARY_UNAVAILABLE")
+        failed = client.post("/api/trading/reconcile")
+        assert failed.status_code == 502
+        assert "HTTP 503" in failed.json()["error"]
+
+
+def test_risk_status_and_kill_switch_routes():
+    service = FakeTradingService()
+    app = create_app(service)
+    with TestClient(app) as client:
+        status = client.get("/api/risk")
+        assert status.status_code == 200
+        assert status.json()["enabled"] is True
+        assert status.json()["kill_switch"]["active"] is False
+        assert service.calls[-1] == ("risk_status", ())
+
+        enabled = client.post("/api/risk/kill-switch", json={"active": True, "reason": "news release"})
+        assert enabled.status_code == 200
+        assert service.calls[-1] == ("set_kill_switch", (True, "news release"))
+
+        disabled = client.post("/api/risk/kill-switch", json={"active": False})
+        assert disabled.status_code == 200
+        assert service.calls[-1] == ("set_kill_switch", (False, None))
+
+        long_reason = "x" * 250
+        client.post("/api/risk/kill-switch", json={"active": True, "reason": long_reason})
+        assert service.calls[-1] == ("set_kill_switch", (True, "x" * 200))
+
+        missing = client.post("/api/risk/kill-switch", json={"reason": "no flag"})
+        assert missing.status_code == 400
+        assert "active" in missing.json()["error"]
+
+        wrong_type = client.post("/api/risk/kill-switch", json={"active": "yes"})
+        assert wrong_type.status_code == 400
+        assert "active must be true or false" in wrong_type.json()["error"]
+
+        bad_reason = client.post("/api/risk/kill-switch", json={"active": True, "reason": 5})
+        assert bad_reason.status_code == 400
+        assert "reason must be a string" in bad_reason.json()["error"]
+
+        service.error = ConfigError("Could not update the kill switch file")
+        failed = client.post("/api/risk/kill-switch", json={"active": True})
+        assert failed.status_code == 400
+        assert "kill switch file" in failed.json()["error"]
+
+        service.error = ApiError(503, 2, "SYSTEM_TEMPORARY_UNAVAILABLE")
+        unavailable = client.get("/api/risk")
+        assert unavailable.status_code == 502
+
+
+def test_risk_rejected_maps_to_400_with_reasons():
+    service = FakeTradingService()
+    app = create_app(service)
+    with TestClient(app) as client:
+        service.error = RiskRejected({
+            "approved": False,
+            "reasons": ["Stop loss is required", "Kill switch is active: new orders are blocked"],
+            "metrics": {},
+        })
+        response = client.post(
+            "/api/trading/positions",
+            json={"instrument": "EURUSD", "side": "buy", "volume": "0.01"},
+        )
+        assert response.status_code == 400
+        body = response.json()
+        assert body["reasons"] == ["Stop loss is required", "Kill switch is active: new orders are blocked"]
+        assert "Stop loss is required" in body["error"]
+        assert "Risk check rejected" in body["error"]

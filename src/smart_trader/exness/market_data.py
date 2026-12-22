@@ -38,13 +38,19 @@ def candle_range(timeframe: str, count: int, now: float | None = None) -> tuple[
 
 def find_max_candles(limits_json: dict) -> int | None:
     """Find getCandleHistory's max_candles_per_request in a /limits response."""
+    limits = find_operation_limits(limits_json, "getCandleHistory")
+    value = limits.get("max_candles_per_request")
+    return value if isinstance(value, int) and value > 0 else None
+
+
+def find_operation_limits(limits_json: dict, api_operation_id: str) -> dict:
+    """Return the request-shape constants (`limits`) for one REST operation, or {}."""
     try:
         methods = limits_json["limits"]["rest"]["methods"]
     except (KeyError, TypeError):
-        return None
+        return {}
     for method in methods:
-        if isinstance(method, dict) and method.get("api_operation_id") == "getCandleHistory":
-            value = (method.get("limits") or {}).get("max_candles_per_request")
-            if isinstance(value, int) and value > 0:
-                return value
-    return None
+        if isinstance(method, dict) and method.get("api_operation_id") == api_operation_id:
+            limits = method.get("limits")
+            return limits if isinstance(limits, dict) else {}
+    return {}

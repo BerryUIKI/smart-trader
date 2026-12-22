@@ -31,6 +31,8 @@
     <span class="dot" id="events-dot"></span>
     <span id="events-text">trading: connecting…</span>
   </div>
+  <button type="button" id="reconcile-btn" class="ks-btn" title="Reconcile trading state with the Exness snapshot and history">Reconcile</button>
+  <button type="button" id="kill-switch" class="ks-btn" title="Emergency kill switch: blocks new orders">Kill switch</button>
 </header>
 
 <main class="layout">
@@ -68,6 +70,7 @@
       <div class="tb-tabs" id="tb-tabs">
         <button type="button" data-tab="positions" class="active">Positions <span id="count-positions">0</span></button>
         <button type="button" data-tab="orders">Orders <span id="count-orders">0</span></button>
+        <button type="button" data-tab="deals">Deals <span id="count-deals">0</span></button>
         <button type="button" data-tab="history">History <span id="count-history">0</span></button>
       </div>
     </div>
@@ -111,12 +114,12 @@
       </label>
       <div class="ticket-grid">
         <label class="field">
-          <span>Stop loss</span>
-          <input id="ticket-sl" type="number" step="0.00001" inputmode="decimal" placeholder="optional">
+          <span id="ticket-sl-label">Stop loss *</span>
+          <input id="ticket-sl" type="number" step="0.00001" inputmode="decimal" placeholder="required" required>
         </label>
         <label class="field">
-          <span>Take profit</span>
-          <input id="ticket-tp" type="number" step="0.00001" inputmode="decimal" placeholder="optional">
+          <span id="ticket-tp-label">Take profit *</span>
+          <input id="ticket-tp" type="number" step="0.00001" inputmode="decimal" placeholder="required" required>
         </label>
       </div>
       <label class="field">

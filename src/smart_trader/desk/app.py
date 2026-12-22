@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..exness.errors import ApiError, ConfigError, TransportError, format_api_error
+from ..risk.engine import RiskRejected
 from .service import DeskService
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -24,6 +25,11 @@ def _error_text(error: Exception) -> str:
 def _trading_response(call):
     try:
         return call()
+    except RiskRejected as error:
+        return JSONResponse(status_code=400, content={
+            "error": str(error),
+            "reasons": list(error.decision.get("reasons") or []),
+        })
     except ConfigError as error:
         return JSONResponse(status_code=400, content={"error": str(error)})
     except (ApiError, TransportError) as error:
@@ -156,6 +162,36 @@ def create_app(service: DeskService) -> FastAPI:
     @app.get("/api/trading/operations/{operation_id}")
     def trading_operation_status(operation_id: str):
         return _trading_response(lambda: service.trading_operation_status(operation_id))
+
+    @app.get("/api/trading/history")
+    def trading_history(
+        kind: str = Query("deals", description="History kind: deals or orders"),
+        limit: int = Query(100, ge=1, le=500),
+    ):
+        return _trading_response(lambda: service.trading_history(kind, limit))
+
+    @app.post("/api/trading/reconcile")
+    def trading_reconcile(days: int | None = Query(None, ge=1, le=30)):
+        return _trading_response(lambda: service.trading_reconcile(days))
+
+    @app.get("/api/risk")
+    def risk_status():
+        return _trading_response(lambda: service.risk_status())
+
+    @app.post("/api/risk/kill-switch")
+    def risk_kill_switch(payload: dict = Body(...)):
+        def call():
+            if "active" not in payload:
+                raise ConfigError("Request body must include 'active': true or false")
+            active = payload.get("active")
+            if not isinstance(active, bool):
+                raise ConfigError("active must be true or false")
+            reason = payload.get("reason")
+            if reason is not None and not isinstance(reason, str):
+                raise ConfigError("reason must be a string")
+            return service.set_kill_switch(active, reason[:200] if reason else None)
+
+        return _trading_response(call)
 
     @app.websocket("/ws/trading")
     async def trading_ws(websocket: WebSocket):

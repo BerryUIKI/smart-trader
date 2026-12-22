@@ -17,14 +17,19 @@ from ..exness.errors import ApiError, ConfigError, TransportError
 from ..exness.market_data import TIMEFRAME_SECONDS
 from ..exness.session import ExnessSession
 from ..exness.transport import ExnessClient
+from ..risk.audit import RiskAuditLog
+from ..risk.config import RiskSettings, load_risk_settings
+from ..risk.engine import RiskEngine
 from ..trading.audit import TradingAuditLog
 from ..trading.client import TradingClient
 from ..trading.events import EventsFeed
+from ..trading.history import HistoryService, TradingHistoryStore
 from ..trading.service import TradingService
 from ..trading.state import TradingState
 from .config import DeskSettings
 
 INSTRUMENT_RE = re.compile(r"^[A-Z0-9._-]{1,11}$")
+STARTUP_RECONCILE_DAYS = 7
 
 
 def _to_decimal(value) -> Decimal | None:
@@ -39,7 +44,8 @@ def _to_decimal(value) -> Decimal | None:
 class DeskService:
     def __init__(self, config: Config, settings: DeskSettings, *, store: Store | None = None,
                  session: ExnessSession | None = None, client: ExnessClient | None = None,
-                 cache: AccessPointCache | None = None):
+                 cache: AccessPointCache | None = None,
+                 risk_settings: RiskSettings | None = None):
         self.config = config
         self.settings = settings
         self.store = store or Store(settings.db_path)
@@ -54,13 +60,29 @@ class DeskService:
         self.trading_audit = TradingAuditLog(self.store.path)
         self.trading_state = TradingState(self.trading_audit)
         self.trading_client = TradingClient(self.session, self.config.account_id)
+        self.history_store = TradingHistoryStore(self.store.path)
+        self.history = HistoryService(self.session, self.config.account_id, self.history_store)
+        env_file = Path(config.env_file)
+        self.risk_settings = risk_settings or load_risk_settings(env_file, base_dir=env_file.parent)
+        self.risk_audit = RiskAuditLog(self.store.path)
+        self.risk = RiskEngine(
+            self.risk_settings,
+            catalog=self.catalog,
+            quotes_provider=lambda: self.quotes.snapshot().get("quotes", {}),
+            state=self.trading_state,
+            account_provider=self.account_summary,
+            audit=self.risk_audit,
+        )
         self.trading = TradingService(
             self.session, self.config.account_id, self.catalog, self.trading_state,
             enabled=settings.trading_enabled, client=self.trading_client,
+            risk=self.risk, history=self.history,
         )
         self.watchlist: list[str] = []
         self._feed: TicksFeed | None = None
         self._events_feed: EventsFeed | None = None
+        self._reconcile_thread: threading.Thread | None = None
+        self._reconcile_error: str | None = None
         self._started = False
         self._account_lock = threading.Lock()
         self._account_cache: dict | None = None
@@ -89,7 +111,18 @@ class DeskService:
             state=self.trading_state,
         )
         self._events_feed.start()
+        self._reconcile_thread = threading.Thread(
+            target=self._startup_reconcile, name="startup-reconcile", daemon=True
+        )
+        self._reconcile_thread.start()
         self._started = True
+
+    def _startup_reconcile(self) -> None:
+        try:
+            self.trading.reconcile(days=STARTUP_RECONCILE_DAYS)
+            self._reconcile_error = None
+        except Exception as error:  # noqa: BLE001 - startup reconciliation must never crash the desk
+            self._reconcile_error = f"{type(error).__name__}: {error}"
 
     def stop(self) -> None:
         if self._events_feed is not None:
@@ -167,6 +200,26 @@ class DeskService:
 
     def trading_operation_status(self, operation_id: str) -> dict:
         return self.trading.operation_status(operation_id)
+
+    def trading_history(self, kind: str = "deals", limit: int = 100) -> dict:
+        kind = (kind or "deals").strip().lower()
+        if kind not in ("deals", "orders"):
+            raise ConfigError("kind must be 'deals' or 'orders'")
+        if not (1 <= limit <= 500):
+            raise ConfigError("limit must be between 1 and 500")
+        items = self.history.list_deals(limit) if kind == "deals" else self.history.list_orders(limit)
+        return {"kind": kind, "items": items, "count": len(items)}
+
+    def trading_reconcile(self, days: int | None = None) -> dict:
+        return self.trading.reconcile(days=days)
+
+    # -- risk -------------------------------------------------------------
+    def risk_status(self) -> dict:
+        return self.risk.status()
+
+    def set_kill_switch(self, active: bool, reason: str | None = None) -> dict:
+        self.risk.set_kill_switch(bool(active), reason)
+        return self.risk.status()
 
     def _details(self) -> dict:
         with self._account_lock:

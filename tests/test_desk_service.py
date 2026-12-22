@@ -9,6 +9,7 @@ from smart_trader.desk.service import DeskService
 from smart_trader.exness.config import Config
 from smart_trader.exness.errors import ApiError, ConfigError
 from smart_trader.exness.signing import TEST_VECTOR, load_signing_key
+from smart_trader.risk.config import RiskSettings
 
 
 class FakeConfig:
@@ -35,7 +36,7 @@ class FakeSession:
         raise AssertionError(f"unexpected path: {path_with_query}")
 
 
-def make_service(tmp_path, responses, *, ttl=0.0):
+def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None):
     session = FakeSession(responses)
     settings = DeskSettings(
         db_path=tmp_path / "desk.sqlite",
@@ -51,7 +52,8 @@ def make_service(tmp_path, responses, *, ttl=0.0):
         env_file=tmp_path / ".env",
     )
     store = Store(settings.db_path)
-    service = DeskService(config, settings, store=store, session=session)
+    risk_settings = risk_settings or RiskSettings(kill_switch_file=tmp_path / "KILL_SWITCH")
+    service = DeskService(config, settings, store=store, session=session, risk_settings=risk_settings)
     return service, session, store
 
 
@@ -196,3 +198,74 @@ def test_start_filters_watchlist_to_available_instruments(tmp_path):
         assert service.watchlist == ["EURUSD"]
     finally:
         service.stop()
+
+
+def test_risk_status_and_kill_switch(tmp_path):
+    service, _, _ = make_service(tmp_path, {
+        "/123456/account": ACCOUNT_RESPONSE,
+        "/snapshot": {
+            "account_state": {"balance": "3000", "equity": "3000", "used_margin": "0", "leverage": "2000"},
+            "orders": [], "positions": [],
+        },
+    })
+    status = service.risk_status()
+    assert status["enabled"] is True
+    assert status["kill_switch"]["active"] is False
+    assert status["limits"]["require_stop_loss"] is True
+    assert status["limits"]["require_take_profit"] is True
+    assert status["metrics"]["equity"] == "3000"
+    assert status["metrics"]["open_positions"] == 0
+    assert status["decisions"] == []
+
+    activated = service.set_kill_switch(True, "manual test")
+    assert activated["kill_switch"]["active"] is True
+    assert activated["kill_switch"]["reason"] == "manual test"
+    assert (tmp_path / "KILL_SWITCH").exists()
+
+    deactivated = service.set_kill_switch(False)
+    assert deactivated["kill_switch"]["active"] is False
+    assert not (tmp_path / "KILL_SWITCH").exists()
+
+
+def test_trading_history_and_reconcile_payloads(tmp_path):
+    service, _, _ = make_service(tmp_path, {
+        "/snapshot": {
+            "account_state": {"balance": "3000", "equity": "3000", "used_margin": "0"},
+            "orders": [], "positions": [],
+        },
+        "/limits": {
+            "limits": {
+                "rest": {
+                    "methods": [
+                        {"api_operation_id": "getDealsHistory",
+                         "limits": {"history_range_days": 30, "history_age_days": 30}},
+                        {"api_operation_id": "getOrdersHistory",
+                         "limits": {"history_range_days": 30, "history_age_days": 30}},
+                    ]
+                }
+            }
+        },
+        "/history/accounts/123456/deals": {
+            "items": [{"event_time": "2026-12-22T10:00:00Z",
+                       "deal": {"deal_id": "501", "type": "open", "instrument": "EURUSD"}}],
+            "has_more": False,
+        },
+        "/history/accounts/123456/orders": {"items": [], "has_more": False},
+    })
+    service.history.request_interval = 0.0
+    assert service.trading_history() == {"kind": "deals", "items": [], "count": 0}
+    with pytest.raises(ConfigError):
+        service.trading_history("bogus")
+    with pytest.raises(ConfigError):
+        service.trading_history("deals", 501)
+    with pytest.raises(ConfigError):
+        service.trading_history("orders", 0)
+
+    summary = service.trading_reconcile(days=7)
+    assert summary["snapshot"] == {"ok": True, "positions": 0, "orders": 0}
+    assert summary["history"]["ok"] is True
+    assert summary["history"]["deals"]["fetched"] == 1
+    assert summary["history"]["deals"]["saved"] == 1
+    assert service.trading_history("deals")["count"] == 1
+    assert service.trading_history("deals")["items"][0]["deal"]["deal_id"] == "501"
+    assert service.trading_history("orders") == {"kind": "orders", "items": [], "count": 0}

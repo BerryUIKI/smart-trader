@@ -31,6 +31,14 @@
       version: 0,
     },
     ticket: { type: 'market', side: 'buy', submitting: false },
+    risk: {
+      enabled: true,
+      kill_switch: { active: false, reason: null },
+      limits: {},
+      metrics: {},
+      decisions: [],
+    },
+    historyDeals: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -264,14 +272,37 @@
     const positions = currentPositions();
     const orders = currentOrders();
     const operations = (state.trading && state.trading.operations) || [];
+    const deals = state.historyDeals || [];
     $('count-positions').textContent = String(positions.length);
     $('count-orders').textContent = String(orders.length);
+    if ($('count-deals')) $('count-deals').textContent = String(deals.length);
     if ($('count-history')) $('count-history').textContent = String(operations.length);
     if (!data && !tradingHasSnapshot()) {
       const loading = document.createElement('div');
       loading.className = 'empty';
       loading.textContent = 'Loading…';
       container.appendChild(loading);
+      return;
+    }
+    if (tab === 'deals') {
+      if (!deals.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No deals yet. Use Reconcile to load history.';
+        container.appendChild(empty);
+        return;
+      }
+      container.appendChild(buildTable(
+        ['Time', 'Deal', 'Order', 'Symbol', 'Type', 'Side', 'Volume', 'Price', 'Profit', 'Commission'],
+        deals.map((item) => {
+          const deal = item.deal || {};
+          const profit = deal.profit && typeof deal.profit === 'object' ? deal.profit.amount : deal.profit;
+          return [
+            fmtDateTime(item.event_time), deal.deal_id, deal.order_id, deal.instrument, deal.type,
+            deal.direction, deal.volume, deal.price, profit, deal.commission,
+          ];
+        }),
+      ));
       return;
     }
     if (tab === 'history') {
@@ -423,19 +454,30 @@
 
   function updateTicketSubmitState() {
     const enabled = !!(state.trading && state.trading.enabled);
+    const killSwitch = !!(state.risk && state.risk.kill_switch && state.risk.kill_switch.active);
     const submitting = !!state.ticket.submitting;
     const button = $('ticket-submit');
     if (!button) return;
     const symbol = ticketSymbol();
-    button.disabled = !enabled || submitting || !symbol;
+    button.disabled = !enabled || killSwitch || submitting || !symbol;
     const type = state.ticket.type;
     button.textContent = submitting
       ? 'Submitting…'
       : (type === 'market' ? 'Place market order' : `Place ${type} order`);
     const note = $('ticket-disabled-note');
-    if (note) note.classList.toggle('hidden', enabled);
+    if (note) {
+      let text = '';
+      if (!enabled) text = 'Trading is disabled. Set DESK_TRADING_ENABLED=1 to submit orders.';
+      else if (killSwitch) {
+        text = 'Kill switch is active: new orders are blocked (closing and cancelling remain allowed).';
+      }
+      note.textContent = text;
+      note.classList.toggle('hidden', !text);
+    }
     const status = $('ticket-status');
-    if (status) status.textContent = enabled ? 'Order entry on' : 'Order entry off';
+    if (status) {
+      status.textContent = !enabled ? 'Order entry off' : (killSwitch ? 'Kill switch active' : 'Order entry on');
+    }
   }
 
   function updateTicketFields() {
@@ -533,8 +575,97 @@
     try {
       const data = await tradingRequest('/api/trading/state', { cache: 'no-store' });
       applyTradingState({ type: 'trading_state', ...data });
+      await Promise.all([refreshRisk(), refreshHistory()]);
     } catch (error) {
       setTicketMessage(`Trading state unavailable: ${error.message || error}`, 'error');
+    }
+  }
+
+  // -- risk gates, kill switch and reconciliation ------------------------
+  function updateRequiredField(inputId, labelId, base, required) {
+    const input = $(inputId);
+    const label = $(labelId);
+    if (input) {
+      input.required = !!required;
+      input.placeholder = required ? 'required' : 'optional';
+    }
+    if (label) label.textContent = required ? `${base} *` : base;
+  }
+
+  function updateRiskUi() {
+    const risk = state.risk || {};
+    const killSwitch = risk.kill_switch || {};
+    const button = $('kill-switch');
+    if (button) {
+      button.textContent = killSwitch.active ? 'Kill switch ON' : 'Kill switch';
+      button.classList.toggle('active', !!killSwitch.active);
+      button.title = killSwitch.active
+        ? `Kill switch active${killSwitch.reason ? `: ${killSwitch.reason}` : ''}`
+        : 'Activate the emergency kill switch (blocks new orders)';
+    }
+    const limits = risk.limits || {};
+    updateRequiredField('ticket-sl', 'ticket-sl-label', 'Stop loss', limits.require_stop_loss);
+    updateRequiredField('ticket-tp', 'ticket-tp-label', 'Take profit', limits.require_take_profit);
+    updateTicketSubmitState();
+  }
+
+  async function refreshRisk() {
+    try {
+      const data = await tradingRequest('/api/risk', { cache: 'no-store' });
+      state.risk = data || state.risk;
+      updateRiskUi();
+    } catch (error) {
+      // Keep the last known risk status; submission errors surface through the ticket.
+    }
+  }
+
+  async function refreshHistory() {
+    try {
+      const data = await tradingRequest('/api/trading/history?kind=deals&limit=100', { cache: 'no-store' });
+      state.historyDeals = data.items || [];
+      renderToolbox();
+    } catch (error) {
+      // History is informational only.
+    }
+  }
+
+  async function toggleKillSwitch() {
+    const active = !!(state.risk && state.risk.kill_switch && state.risk.kill_switch.active);
+    const next = !active;
+    const message = next
+      ? 'Activate the kill switch? New market and pending orders will be blocked; closing and cancelling remain allowed.'
+      : 'Deactivate the kill switch and allow new orders again?';
+    if (!window.confirm(message)) return;
+    try {
+      const data = await tradingRequest('/api/risk/kill-switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: next }),
+      });
+      state.risk = data;
+      updateRiskUi();
+      setTicketMessage(next ? 'Kill switch activated.' : 'Kill switch deactivated.', next ? 'error' : 'ok');
+    } catch (error) {
+      setTicketMessage(`Kill switch update failed: ${error.message || error}`, 'error');
+    }
+  }
+
+  async function reconcileNow() {
+    try {
+      const summary = await tradingRequest('/api/trading/reconcile', { method: 'POST' });
+      const snapshot = summary.snapshot || {};
+      const history = summary.history || {};
+      const operations = summary.operations || {};
+      const deals = history.deals && history.deals.saved !== undefined ? history.deals.saved : 0;
+      const orders = history.orders && history.orders.saved !== undefined ? history.orders.saved : 0;
+      setTicketMessage(
+        `Reconciled: snapshot ${snapshot.ok ? 'ok' : 'failed'}, ` +
+        `operations checked ${operations.checked || 0}, history deals ${deals} / orders ${orders}.`,
+        snapshot.ok ? 'ok' : 'error',
+      );
+      await refreshTradingState();
+    } catch (error) {
+      setTicketMessage(`Reconcile failed: ${error.message || error}`, 'error');
     }
   }
 
@@ -929,11 +1060,17 @@
     bindTicket();
     updateModeBadge();
     updateTradingFeedStatus();
+    $('kill-switch').addEventListener('click', toggleKillSwitch);
+    $('reconcile-btn').addEventListener('click', reconcileNow);
     connectQuotes();
     connectTrading();
     refreshAccount();
     refreshTradingState();
+    refreshRisk();
+    refreshHistory();
     setInterval(refreshAccount, ACCOUNT_REFRESH_MS);
+    setInterval(refreshRisk, 5000);
+    setInterval(refreshHistory, 5000);
 
     try {
       const response = await fetch('/api/instruments');

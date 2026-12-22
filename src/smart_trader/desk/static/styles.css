@@ -197,6 +197,20 @@ table.data td { padding: 5px 10px; border-bottom: 1px solid rgba(35, 41, 54, 0.5
 
 .brand-tag.live { color: var(--warn); border-color: rgba(240, 185, 11, 0.35); }
 
+.ks-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-family: inherit;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ks-btn:hover { color: var(--text); border-color: var(--accent); }
+.ks-btn.active { color: #fff; background: rgba(239, 83, 80, 0.25); border-color: var(--down); }
+
 .action-btn {
   background: transparent;
   border: 1px solid var(--border);
