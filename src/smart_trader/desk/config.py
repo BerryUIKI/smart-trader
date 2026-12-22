@@ -1,4 +1,4 @@
-"""Desk (read-only terminal) settings: listen address, watchlist and database path."""
+"""Desk settings: listen address, watchlist, database path and the trading switch."""
 from __future__ import annotations
 
 import os
@@ -9,6 +9,8 @@ from ..exness.config import load_env_file
 from ..exness.errors import ConfigError
 
 DEFAULT_WATCHLIST = ("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "US30", "BTCUSD")
+_TRUTHY = {"1", "true", "yes", "on"}
+_FALSY = {"0", "false", "no", "off", ""}
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,7 @@ class DeskSettings:
     db_path: Path = Path("data/desk.sqlite")
     account_cache_ttl: float = 2.5
     conditions_ttl: float = 86400.0
+    trading_enabled: bool = False
 
 
 def load_desk_settings(env_file: Path, base_dir: Path | None = None) -> DeskSettings:
@@ -45,9 +48,20 @@ def load_desk_settings(env_file: Path, base_dir: Path | None = None) -> DeskSett
     db_path = Path(db_raw).expanduser()
     if not db_path.is_absolute():
         db_path = (base_dir or env_file.parent or Path.cwd()) / db_path
+    trading_raw = value("DESK_TRADING_ENABLED", "0").lower()
+    if trading_raw in _TRUTHY:
+        trading_enabled = True
+    elif trading_raw in _FALSY:
+        trading_enabled = False
+    else:
+        raise ConfigError(
+            "DESK_TRADING_ENABLED must be a boolean (1/0, true/false, yes/no, on/off), "
+            f"got {trading_raw!r}"
+        )
     return DeskSettings(
         host=host,
         port=port,
         watchlist=watchlist or DEFAULT_WATCHLIST,
         db_path=db_path,
+        trading_enabled=trading_enabled,
     )

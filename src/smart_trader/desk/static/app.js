@@ -21,6 +21,16 @@
     chart: null,
     candleSeries: null,
     lastBars: [],
+    trading: {
+      enabled: false,
+      positions: [],
+      orders: [],
+      account_state: null,
+      feed: {},
+      operations: [],
+      version: 0,
+    },
+    ticket: { type: 'market', side: 'buy', submitting: false },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -178,13 +188,69 @@
       const tr = document.createElement('tr');
       for (const cell of cells) {
         const td = document.createElement('td');
-        td.textContent = cell === null || cell === undefined || cell === '' ? '—' : String(cell);
+        if (cell instanceof Node) {
+          td.appendChild(cell);
+        } else {
+          td.textContent = cell === null || cell === undefined || cell === '' ? '—' : String(cell);
+        }
         tr.appendChild(td);
       }
       body.appendChild(tr);
     }
     table.appendChild(body);
     return table;
+  }
+
+  function tradingHasSnapshot() {
+    const feed = (state.trading && state.trading.feed) || {};
+    return !!feed.snapshot_at;
+  }
+
+  function currentPositions() {
+    if (tradingHasSnapshot()) return state.trading.positions || [];
+    const data = state.account;
+    return (data && data.positions) || [];
+  }
+
+  function currentOrders() {
+    if (tradingHasSnapshot()) return state.trading.orders || [];
+    const data = state.account;
+    return (data && data.orders) || [];
+  }
+
+  function actionButton(label, action, data) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'action-btn';
+    button.textContent = label;
+    button.dataset.action = action;
+    for (const [key, value] of Object.entries(data || {})) {
+      button.dataset[key] = value === null || value === undefined ? '' : String(value);
+    }
+    button.disabled = !(state.trading && state.trading.enabled);
+    return button;
+  }
+
+  function summarizeRequest(request) {
+    if (!request || typeof request !== 'object') return '';
+    const parts = [];
+    if (request.instrument) parts.push(request.instrument);
+    if (request.side) parts.push(request.side);
+    if (request.type) parts.push(request.type);
+    if (request.volume !== undefined && request.volume !== null) parts.push(`vol ${request.volume}`);
+    if (request.price !== undefined && request.price !== null) parts.push(`@ ${request.price}`);
+    if (request.position_id !== undefined && request.position_id !== null) parts.push(`pos ${request.position_id}`);
+    if (request.order_id !== undefined && request.order_id !== null) parts.push(`order ${request.order_id}`);
+    if (request.close_by_position_id !== undefined && request.close_by_position_id !== null) {
+      parts.push(`by ${request.close_by_position_id}`);
+    }
+    if (request.stop_loss_price !== undefined && request.stop_loss_price !== null) {
+      parts.push(`SL ${request.stop_loss_price}`);
+    }
+    if (request.take_profit_price !== undefined && request.take_profit_price !== null) {
+      parts.push(`TP ${request.take_profit_price}`);
+    }
+    return parts.join(' ');
   }
 
   function renderToolbox() {
@@ -195,16 +261,41 @@
     document.querySelectorAll('#tb-tabs button').forEach((button) => {
       button.classList.toggle('active', button.dataset.tab === tab);
     });
-    $('count-positions').textContent = data ? String((data.positions || []).length) : '0';
-    $('count-orders').textContent = data ? String((data.orders || []).length) : '0';
-    if (!data) {
+    const positions = currentPositions();
+    const orders = currentOrders();
+    const operations = (state.trading && state.trading.operations) || [];
+    $('count-positions').textContent = String(positions.length);
+    $('count-orders').textContent = String(orders.length);
+    if ($('count-history')) $('count-history').textContent = String(operations.length);
+    if (!data && !tradingHasSnapshot()) {
       const loading = document.createElement('div');
       loading.className = 'empty';
       loading.textContent = 'Loading…';
       container.appendChild(loading);
       return;
     }
-    const rows = tab === 'positions' ? (data.positions || []) : (data.orders || []);
+    if (tab === 'history') {
+      if (!operations.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No submitted operations yet.';
+        container.appendChild(empty);
+        return;
+      }
+      container.appendChild(buildTable(
+        ['Created', 'Request', 'Summary', 'Status', 'Operation', 'Error'],
+        operations.map((op) => [
+          fmtDateTime(op.created_at ? new Date(op.created_at * 1000).toISOString() : null),
+          op.request_type,
+          summarizeRequest(op.request),
+          op.status,
+          op.operation_id,
+          op.error_message,
+        ]),
+      ));
+      return;
+    }
+    const rows = tab === 'positions' ? positions : orders;
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'empty';
@@ -214,13 +305,30 @@
     }
     if (tab === 'positions') {
       container.appendChild(buildTable(
-        ['Position', 'Symbol', 'Side', 'Volume', 'Open price', 'State', 'Opened'],
-        rows.map((p) => [p.position_id, p.instrument, p.direction, p.volume, p.open_price, p.state, fmtDateTime(p.create_time)]),
+        ['Position', 'Symbol', 'Side', 'Volume', 'Open price', 'State', 'Opened', 'Actions'],
+        rows.map((p) => [
+          p.position_id, p.instrument, p.direction, p.volume, p.open_price, p.state, fmtDateTime(p.create_time),
+          actionButton('Close', 'close-position', {
+            id: p.position_id, instrument: p.instrument, direction: p.direction, volume: p.volume,
+          }),
+        ]),
       ));
     } else {
       container.appendChild(buildTable(
-        ['Order', 'Type', 'Symbol', 'Side', 'Volume', 'Price', 'State', 'Created'],
-        rows.map((o) => [o.order_id, o.order_type, o.instrument, o.direction, o.volume, o.price, o.state, fmtDateTime(o.create_time)]),
+        ['Order', 'Type', 'Symbol', 'Side', 'Volume', 'Price', 'SL', 'TP', 'State', 'Created', 'Actions'],
+        rows.map((o) => {
+          const actions = document.createElement('span');
+          actions.append(
+            actionButton('Modify', 'modify-order', {
+              id: o.order_id, price: o.price, sl: o.stop_loss_price, tp: o.take_profit_price,
+            }),
+            actionButton('Cancel', 'cancel-order', { id: o.order_id }),
+          );
+          return [
+            o.order_id, o.order_type, o.instrument, o.direction, o.volume, o.price,
+            o.stop_loss_price, o.take_profit_price, o.state, fmtDateTime(o.create_time), actions,
+          ];
+        }),
       ));
     }
   }
@@ -239,6 +347,372 @@
       renderToolbox();
     }
     updateBanner();
+  }
+
+  // -- trading -----------------------------------------------------------
+  let tradingSocket = null;
+  let tradingTimer = null;
+
+  function updateModeBadge() {
+    const badge = $('desk-mode');
+    if (!badge) return;
+    const enabled = !!(state.trading && state.trading.enabled);
+    badge.textContent = enabled ? 'TRADING ENABLED' : 'READ-ONLY';
+    badge.classList.toggle('live', enabled);
+  }
+
+  function updateTradingFeedStatus() {
+    const feed = (state.trading && state.trading.feed) || {};
+    const dot = $('events-dot');
+    const text = $('events-text');
+    if (!dot || !text) return;
+    dot.classList.remove('ok', 'bad', 'warn');
+    if (feed.connected && feed.snapshot_at) {
+      dot.classList.add('ok');
+      text.textContent = 'trading: live';
+    } else if (feed.connected) {
+      dot.classList.add('warn');
+      text.textContent = 'trading: syncing…';
+    } else if (feed.last_error) {
+      dot.classList.add('bad');
+      text.textContent = 'trading: disconnected (retrying)';
+    } else {
+      dot.classList.add('warn');
+      text.textContent = 'trading: connecting…';
+    }
+    $('events-status').title = feed.last_error ? String(feed.last_error) : '';
+  }
+
+  function setTicketMessage(message, kind) {
+    const box = $('ticket-message');
+    if (!box) return;
+    box.textContent = message || '';
+    box.classList.toggle('ok', kind === 'ok');
+    box.classList.toggle('error', kind === 'error');
+  }
+
+  function ticketSymbol() {
+    const select = $('ticket-symbol');
+    return (select && select.value) || state.selected || '';
+  }
+
+  function prefillTicketPrice() {
+    const symbol = ticketSymbol();
+    const quote = state.quotes[symbol];
+    if (!quote) return;
+    const digits = digitsFor(symbol);
+    const raw = state.ticket.side === 'buy' ? quote.ask : quote.bid;
+    if (Number.isFinite(Number(raw))) $('ticket-price').value = Number(raw).toFixed(digits);
+  }
+
+  function updateTicketQuote() {
+    const symbol = ticketSymbol();
+    const hint = $('ticket-quote-hint');
+    if (!hint) return;
+    const quote = state.quotes[symbol];
+    const condition = state.conditions[symbol] || {};
+    if (quote) {
+      hint.textContent =
+        `Bid ${fmtPrice(quote.bid, symbol)} · Ask ${fmtPrice(quote.ask, symbol)} · ` +
+        `spread ${fmtSpread(quote.spread, symbol)} pts`;
+    } else {
+      const mode = condition.exec_mode ? ` · execution ${condition.exec_mode}` : '';
+      hint.textContent = `Waiting for a quote${mode}`;
+    }
+  }
+
+  function updateTicketSubmitState() {
+    const enabled = !!(state.trading && state.trading.enabled);
+    const submitting = !!state.ticket.submitting;
+    const button = $('ticket-submit');
+    if (!button) return;
+    const symbol = ticketSymbol();
+    button.disabled = !enabled || submitting || !symbol;
+    const type = state.ticket.type;
+    button.textContent = submitting
+      ? 'Submitting…'
+      : (type === 'market' ? 'Place market order' : `Place ${type} order`);
+    const note = $('ticket-disabled-note');
+    if (note) note.classList.toggle('hidden', enabled);
+    const status = $('ticket-status');
+    if (status) status.textContent = enabled ? 'Order entry on' : 'Order entry off';
+  }
+
+  function updateTicketFields() {
+    const select = $('ticket-symbol');
+    const symbol = ticketSymbol();
+    const condition = state.conditions[symbol] || {};
+    if (select && symbol && select.value !== symbol) select.value = symbol;
+    const digits = digitsFor(symbol);
+    const volumeInput = $('ticket-volume');
+    if (condition.volume_min !== undefined && condition.volume_min !== null) volumeInput.min = String(condition.volume_min);
+    if (condition.volume_max !== undefined && condition.volume_max !== null) volumeInput.max = String(condition.volume_max);
+    if (condition.volume_step !== undefined && condition.volume_step !== null) volumeInput.step = String(condition.volume_step);
+    if (!volumeInput.value) {
+      volumeInput.value = condition.volume_min !== undefined && condition.volume_min !== null
+        ? String(condition.volume_min) : '0.01';
+    }
+    $('ticket-volume-hint').textContent = condition.volume_min !== undefined && condition.volume_min !== null
+      ? `min ${condition.volume_min} · max ${condition.volume_max ?? '—'} · step ${condition.volume_step ?? '—'}`
+      : 'Volume in lots';
+    const step = Math.pow(10, -digits).toFixed(digits);
+    const priceInput = $('ticket-price');
+    priceInput.step = step;
+    $('ticket-sl').step = step;
+    $('ticket-tp').step = step;
+    const pending = state.ticket.type !== 'market';
+    $('ticket-price-field').classList.toggle('hidden', !pending);
+    if (pending && !priceInput.value) prefillTicketPrice();
+    updateTicketQuote();
+    updateTicketSubmitState();
+  }
+
+  function populateTicketSymbols() {
+    const select = $('ticket-symbol');
+    if (!select) return;
+    select.textContent = '';
+    for (const symbol of state.watchlist) {
+      const option = document.createElement('option');
+      option.value = symbol;
+      option.textContent = symbol;
+      select.appendChild(option);
+    }
+    if (state.selected) select.value = state.selected;
+    updateTicketFields();
+  }
+
+  function syncTicketSymbolSelection(symbol) {
+    const select = $('ticket-symbol');
+    if (!select) return;
+    if (symbol && Array.from(select.options).some((option) => option.value === symbol)) {
+      select.value = symbol;
+    }
+    $('ticket-price').value = '';
+    updateTicketFields();
+  }
+
+  async function tradingRequest(url, options) {
+    const response = await fetch(url, options);
+    let data = {};
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = {};
+    }
+    if (!response.ok) {
+      const detail = typeof data.detail === 'string' ? data.detail : '';
+      throw new Error(data.error || detail || `HTTP ${response.status}`);
+    }
+    return data;
+  }
+
+  function submittedText(data, fallback) {
+    const op = data.operation_id ? `operation ${data.operation_id}` : 'operation id pending';
+    const suffix = data.duplicate ? ' (duplicate idempotency key)' : '';
+    return `${fallback}: ${op} — ${data.status}${suffix}`;
+  }
+
+  function applyTradingState(message) {
+    state.trading = {
+      enabled: !!message.enabled,
+      positions: message.positions || [],
+      orders: message.orders || [],
+      account_state: message.account_state || null,
+      feed: message.feed || {},
+      operations: message.operations || [],
+      version: message.version || 0,
+      updated_at: message.updated_at || null,
+    };
+    updateModeBadge();
+    updateTradingFeedStatus();
+    updateTicketSubmitState();
+    renderToolbox();
+  }
+
+  async function refreshTradingState() {
+    try {
+      const data = await tradingRequest('/api/trading/state', { cache: 'no-store' });
+      applyTradingState({ type: 'trading_state', ...data });
+    } catch (error) {
+      setTicketMessage(`Trading state unavailable: ${error.message || error}`, 'error');
+    }
+  }
+
+  function connectTrading() {
+    if (tradingSocket && (tradingSocket.readyState === WebSocket.OPEN || tradingSocket.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    const socket = new WebSocket(`${scheme}://${location.host}/ws/trading`);
+    tradingSocket = socket;
+    socket.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message && message.type === 'trading_state') applyTradingState(message);
+      } catch (error) {
+        // Ignore malformed frames.
+      }
+    };
+    socket.onclose = () => {
+      if (tradingSocket === socket) tradingSocket = null;
+      state.trading = {
+        ...(state.trading || {}),
+        feed: { ...((state.trading && state.trading.feed) || {}), connected: false },
+      };
+      updateTradingFeedStatus();
+      if (!tradingTimer) {
+        tradingTimer = setTimeout(() => {
+          tradingTimer = null;
+          connectTrading();
+        }, QUOTES_RETRY_MS);
+      }
+    };
+    socket.onerror = () => {
+      try { socket.close(); } catch (error) { /* ignore */ }
+    };
+  }
+
+  async function submitTicket(event) {
+    event.preventDefault();
+    if (state.ticket.submitting) return;
+    if (!(state.trading && state.trading.enabled)) {
+      setTicketMessage('Trading is disabled. Set DESK_TRADING_ENABLED=1 to submit orders.', 'error');
+      return;
+    }
+    const symbol = ticketSymbol();
+    const type = state.ticket.type;
+    const side = state.ticket.side;
+    const volume = $('ticket-volume').value.trim();
+    if (!symbol || !volume) {
+      setTicketMessage('Select a symbol and enter a volume.', 'error');
+      return;
+    }
+    const payload = { instrument: symbol, side, volume };
+    const sl = $('ticket-sl').value.trim();
+    const tp = $('ticket-tp').value.trim();
+    const comment = $('ticket-comment').value.trim();
+    if (sl) payload.stop_loss_price = sl;
+    if (tp) payload.take_profit_price = tp;
+    if (comment) payload.comment = comment;
+    let url = '/api/trading/positions';
+    if (type !== 'market') {
+      const price = $('ticket-price').value.trim();
+      if (!price) {
+        setTicketMessage(`Enter a ${type} price.`, 'error');
+        return;
+      }
+      payload.type = type;
+      payload.price = price;
+      url = '/api/trading/orders';
+    }
+    state.ticket.submitting = true;
+    updateTicketSubmitState();
+    try {
+      const data = await tradingRequest(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      setTicketMessage(submittedText(data, `Submitted ${type} ${side} ${symbol} ${volume}`), 'ok');
+      await refreshTradingState();
+    } catch (error) {
+      setTicketMessage(`Order rejected: ${error.message || error}`, 'error');
+    } finally {
+      state.ticket.submitting = false;
+      updateTicketSubmitState();
+    }
+  }
+
+  async function closePositionAction(dataset) {
+    const { id, instrument, direction, volume } = dataset;
+    if (!window.confirm(`Close position ${id} (${instrument} ${direction} ${volume}) at market?`)) return;
+    const data = await tradingRequest(`/api/trading/positions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    setTicketMessage(submittedText(data, `Close ${instrument} position ${id} submitted`), 'ok');
+    await refreshTradingState();
+  }
+
+  async function cancelOrderAction(id) {
+    if (!window.confirm(`Cancel pending order ${id}?`)) return;
+    const data = await tradingRequest(`/api/trading/orders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    setTicketMessage(submittedText(data, `Cancel order ${id} submitted`), 'ok');
+    await refreshTradingState();
+  }
+
+  async function modifyOrderAction(dataset) {
+    const id = dataset.id;
+    const price = window.prompt(`New price for order ${id} (blank = keep):`, dataset.price || '');
+    if (price === null) return;
+    const sl = window.prompt('New stop loss (blank = keep, "-" = remove):', dataset.sl || '');
+    if (sl === null) return;
+    const tp = window.prompt('New take profit (blank = keep, "-" = remove):', dataset.tp || '');
+    if (tp === null) return;
+    const payload = {};
+    if (price.trim()) payload.price = price.trim();
+    for (const [key, value] of [['stop_loss_price', sl], ['take_profit_price', tp]]) {
+      const text = value.trim();
+      if (!text) continue;
+      payload[key] = text === '-' ? null : text;
+    }
+    if (!Object.keys(payload).length) {
+      setTicketMessage('No changes to submit.', 'error');
+      return;
+    }
+    const data = await tradingRequest(`/api/trading/orders/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    setTicketMessage(submittedText(data, `Modify order ${id} submitted`), 'ok');
+    await refreshTradingState();
+  }
+
+  async function onToolboxClick(event) {
+    const button = event.target.closest('button.action-btn');
+    if (!button || button.disabled) return;
+    const dataset = button.dataset;
+    try {
+      if (dataset.action === 'close-position') await closePositionAction(dataset);
+      else if (dataset.action === 'cancel-order') await cancelOrderAction(dataset.id);
+      else if (dataset.action === 'modify-order') await modifyOrderAction(dataset);
+    } catch (error) {
+      setTicketMessage(`Request failed: ${error.message || error}`, 'error');
+    }
+  }
+
+  function bindTicket() {
+    const form = $('order-ticket');
+    if (!form) return;
+    $('ticket-symbol').addEventListener('change', () => {
+      const symbol = $('ticket-symbol').value;
+      if (symbol) selectSymbol(symbol);
+      $('ticket-price').value = '';
+      updateTicketFields();
+    });
+    document.querySelectorAll('#ticket-type button').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.ticket.type = button.dataset.type;
+        document.querySelectorAll('#ticket-type button').forEach((other) => {
+          other.classList.toggle('active', other === button);
+        });
+        $('ticket-price').value = '';
+        updateTicketFields();
+      });
+    });
+    document.querySelectorAll('#ticket-side button').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.ticket.side = button.dataset.side;
+        document.querySelectorAll('#ticket-side button').forEach((other) => {
+          other.classList.toggle('active', other === button);
+        });
+        if (state.ticket.type !== 'market') {
+          $('ticket-price').value = '';
+          prefillTicketPrice();
+        }
+        updateTicketFields();
+      });
+    });
+    form.addEventListener('submit', submitTicket);
+    $('toolbox-body').addEventListener('click', onToolboxClick);
   }
 
   // -- chart -------------------------------------------------------------
@@ -372,8 +846,11 @@
   }
 
   function selectSymbol(symbol) {
-    if (!symbol || state.selected === symbol) return;
+    if (!symbol) return;
+    const changed = state.selected !== symbol;
     state.selected = symbol;
+    syncTicketSymbolSelection(symbol);
+    if (!changed) return;
     state.lastBars = [];
     if (state.candleSeries) state.candleSeries.setData([]);
     updateWatchlistQuotes();
@@ -398,6 +875,7 @@
     state.feed = message.feed || {};
     updateWatchlistQuotes();
     updateFeedStatus();
+    updateTicketQuote();
     updateLiveBar();
   }
 
@@ -448,8 +926,13 @@
     });
     renderToolbox();
     updateFeedStatus();
+    bindTicket();
+    updateModeBadge();
+    updateTradingFeedStatus();
     connectQuotes();
+    connectTrading();
     refreshAccount();
+    refreshTradingState();
     setInterval(refreshAccount, ACCOUNT_REFRESH_MS);
 
     try {
@@ -463,6 +946,7 @@
         showBanner('Watchlist is empty. Check DESK_WATCHLIST and the instrument catalog.');
       }
       state.selected = state.watchlist[0] || null;
+      populateTicketSymbols();
       renderWatchlist();
       if (state.selected) await loadCandles();
     } catch (error) {

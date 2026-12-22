@@ -17,6 +17,11 @@ from ..exness.errors import ApiError, ConfigError, TransportError
 from ..exness.market_data import TIMEFRAME_SECONDS
 from ..exness.session import ExnessSession
 from ..exness.transport import ExnessClient
+from ..trading.audit import TradingAuditLog
+from ..trading.client import TradingClient
+from ..trading.events import EventsFeed
+from ..trading.service import TradingService
+from ..trading.state import TradingState
 from .config import DeskSettings
 
 INSTRUMENT_RE = re.compile(r"^[A-Z0-9._-]{1,11}$")
@@ -46,8 +51,16 @@ class DeskService:
         self.catalog = Catalog(self.session, self.store, conditions_ttl=settings.conditions_ttl)
         self.candles = CandleService(self.session, self.store)
         self.quotes = QuoteStore()
+        self.trading_audit = TradingAuditLog(self.store.path)
+        self.trading_state = TradingState(self.trading_audit)
+        self.trading_client = TradingClient(self.session, self.config.account_id)
+        self.trading = TradingService(
+            self.session, self.config.account_id, self.catalog, self.trading_state,
+            enabled=settings.trading_enabled, client=self.trading_client,
+        )
         self.watchlist: list[str] = []
         self._feed: TicksFeed | None = None
+        self._events_feed: EventsFeed | None = None
         self._started = False
         self._account_lock = threading.Lock()
         self._account_cache: dict | None = None
@@ -69,9 +82,19 @@ class DeskService:
                 instruments=self.watchlist, store=self.quotes,
             )
             self._feed.start()
+        events_path = f"/v1/server-events/accounts/{self.config.account_id}/ws/events"
+        self._events_feed = EventsFeed(
+            self.session.access_point, events_path,
+            api_key=self.config.api_key, private_key=self.config.private_key,
+            state=self.trading_state,
+        )
+        self._events_feed.start()
         self._started = True
 
     def stop(self) -> None:
+        if self._events_feed is not None:
+            self._events_feed.stop()
+            self._events_feed = None
         if self._feed is not None:
             self._feed.stop()
             self._feed = None
@@ -89,6 +112,7 @@ class DeskService:
                     "volume_min": data.get("volume_min"),
                     "volume_max": data.get("volume_max"),
                     "volume_step": data.get("volume_step"),
+                    "exec_mode": data.get("exec_mode"),
                     "trade_mode": data.get("trade_mode"),
                     "description": data.get("description"),
                     "category": data.get("category"),
@@ -116,6 +140,33 @@ class DeskService:
         snap = self.quotes.snapshot()
         snap["watchlist"] = self.active_watchlist()
         return snap
+
+    # -- trading ----------------------------------------------------------
+    def trading_state_payload(self) -> dict:
+        return self.trading.state_snapshot()
+
+    def trading_open_position(self, payload: dict, idempotency_key: str | None = None) -> dict:
+        return self.trading.open_position(payload, idempotency_key=idempotency_key)
+
+    def trading_place_order(self, payload: dict, idempotency_key: str | None = None) -> dict:
+        return self.trading.place_pending_order(payload, idempotency_key=idempotency_key)
+
+    def trading_modify_order(self, order_id: str, payload: dict,
+                             idempotency_key: str | None = None) -> dict:
+        return self.trading.modify_order(order_id, payload, idempotency_key=idempotency_key)
+
+    def trading_cancel_order(self, order_id: str, idempotency_key: str | None = None) -> dict:
+        return self.trading.cancel_order(order_id, idempotency_key=idempotency_key)
+
+    def trading_close_position(self, position_id: str, *, volume=None, price=None, deviation=None,
+                               close_by_position_id=None, idempotency_key: str | None = None) -> dict:
+        return self.trading.close_position(
+            position_id, volume=volume, price=price, deviation=deviation,
+            close_by_position_id=close_by_position_id, idempotency_key=idempotency_key,
+        )
+
+    def trading_operation_status(self, operation_id: str) -> dict:
+        return self.trading.operation_status(operation_id)
 
     def _details(self) -> dict:
         with self._account_lock:

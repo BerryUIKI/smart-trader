@@ -1,4 +1,4 @@
-"""Entry point: ``python -m smart_trader.desk`` starts the read-only terminal."""
+"""Entry point: ``python -m smart_trader.desk`` starts the trading terminal."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +18,10 @@ from .service import DeskService
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m smart_trader.desk",
-        description="SmartTrader read-only desk (Stage 1): account bar, watchlist quotes, H1/H4/D1 candles",
+        description=(
+            "SmartTrader desk: account bar, watchlist quotes, H1/H4/D1 candles, live trading state "
+            "and opt-in order entry (DESK_TRADING_ENABLED=1)"
+        ),
     )
     parser.add_argument("--env-file", help="path to the .env file (default: ./.env)")
     parser.add_argument("--host", help="listen host (default: DESK_HOST or 127.0.0.1)")
@@ -42,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     service = DeskService(config, settings)
     app = create_app(service)
     print(f"SmartTrader desk: http://{settings.host}:{settings.port}  "
-          f"(account {config.account_id}, db {settings.db_path})")
+          f"(account {config.account_id}, db {settings.db_path}, "
+          f"trading {'enabled' if settings.trading_enabled else 'disabled'})")
     uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
     return 0
 

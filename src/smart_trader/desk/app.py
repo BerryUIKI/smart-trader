@@ -1,11 +1,11 @@
-"""FastAPI application: read-only REST API, static terminal page and quote WebSocket."""
+"""FastAPI application: REST API (market data, account, trading), static terminal page and WebSockets."""
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, Header, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -19,6 +19,15 @@ def _error_text(error: Exception) -> str:
     if isinstance(error, ApiError):
         return format_api_error(error)
     return str(error)
+
+
+def _trading_response(call):
+    try:
+        return call()
+    except ConfigError as error:
+        return JSONResponse(status_code=400, content={"error": str(error)})
+    except (ApiError, TransportError) as error:
+        return JSONResponse(status_code=502, content={"error": _error_text(error)})
 
 
 def create_app(service: DeskService) -> FastAPI:
@@ -85,6 +94,81 @@ def create_app(service: DeskService) -> FastAPI:
     @app.get("/api/quotes")
     def quotes():
         return service.quotes_snapshot()
+
+    # -- trading -----------------------------------------------------------
+    @app.get("/api/trading/state")
+    def trading_state():
+        return service.trading_state_payload()
+
+    @app.post("/api/trading/positions", status_code=202)
+    def trading_open_position(
+        payload: dict = Body(...),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        return _trading_response(
+            lambda: service.trading_open_position(payload, idempotency_key=idempotency_key)
+        )
+
+    @app.post("/api/trading/orders", status_code=202)
+    def trading_place_order(
+        payload: dict = Body(...),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        return _trading_response(
+            lambda: service.trading_place_order(payload, idempotency_key=idempotency_key)
+        )
+
+    @app.patch("/api/trading/orders/{order_id}", status_code=202)
+    def trading_modify_order(
+        order_id: str,
+        payload: dict = Body(...),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        return _trading_response(
+            lambda: service.trading_modify_order(order_id, payload, idempotency_key=idempotency_key)
+        )
+
+    @app.delete("/api/trading/orders/{order_id}", status_code=202)
+    def trading_cancel_order(
+        order_id: str,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        return _trading_response(
+            lambda: service.trading_cancel_order(order_id, idempotency_key=idempotency_key)
+        )
+
+    @app.delete("/api/trading/positions/{position_id}", status_code=202)
+    def trading_close_position(
+        position_id: str,
+        volume: str | None = Query(None, description="Optional partial close volume"),
+        price: str | None = Query(None, description="Optional requested close price"),
+        deviation: str | None = Query(None, description="Optional maximum deviation in points"),
+        close_by_position_id: str | None = Query(None, description="Opposite position id for close-by"),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        return _trading_response(
+            lambda: service.trading_close_position(
+                position_id, volume=volume, price=price, deviation=deviation,
+                close_by_position_id=close_by_position_id, idempotency_key=idempotency_key,
+            )
+        )
+
+    @app.get("/api/trading/operations/{operation_id}")
+    def trading_operation_status(operation_id: str):
+        return _trading_response(lambda: service.trading_operation_status(operation_id))
+
+    @app.websocket("/ws/trading")
+    async def trading_ws(websocket: WebSocket):
+        await websocket.accept()
+        try:
+            while True:
+                payload = await asyncio.to_thread(service.trading_state_payload)
+                await websocket.send_json({"type": "trading_state", **payload})
+                await asyncio.sleep(0.5)
+        except WebSocketDisconnect:
+            pass
+        except Exception:  # noqa: BLE001 - client went away mid-send
+            pass
 
     @app.websocket("/ws/quotes")
     async def quotes_ws(websocket: WebSocket):

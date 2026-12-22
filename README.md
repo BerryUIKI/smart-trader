@@ -2,7 +2,7 @@
 
 An intelligent trading desk built on the Exness Trading API v1.0.2, aiming to become an MT5-like terminal: multi-instrument quotes and charts, orders/positions/history, risk gates, backtesting, automated strategies, and rule / ML / LLM research support.
 
-Current progress: **Stage 0 (engineering foundation)** and **Stage 1 (read-only market-data desk)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a read-only web terminal (`python -m smart_trader.desk`). Order placement is not implemented yet.
+Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, and **Stage 2 (trading execution layer and opt-in order entry)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`.
 
 ## Directory structure
 
@@ -21,12 +21,19 @@ src/smart_trader/data/       Market-data layer
   catalog.py                 Instrument catalog and per-instrument conditions cache
   candles.py                 Candle backfill, incremental sync, request pacing
   quotes.py                  QuoteStore and the reconnecting TicksFeed thread
-src/smart_trader/desk/       Read-only desk (FastAPI app + static terminal)
-  config.py                  DESK_* settings
-  service.py                 DeskService: wires session, data layer, quotes, account summary
-  app.py                     FastAPI routes and WebSocket /ws/quotes
+src/smart_trader/desk/       Desk (FastAPI app + static terminal)
+  config.py                  DESK_* settings, including the trading switch
+  service.py                 DeskService: wires session, data layer, quotes, trading, account summary
+  app.py                     FastAPI routes (market data, trading) and WebSocket /ws/quotes, /ws/trading
   static/                    Single-page terminal UI + vendored Lightweight Charts
   __main__.py                python -m smart_trader.desk entry point
+src/smart_trader/trading/    Trading execution layer
+  validation.py              Order request validation and decimal-string normalization
+  client.py                  Async-ACK order/position REST calls with idempotency keys
+  audit.py                   SQLite audit log of submitted operations
+  state.py                   Local positions/orders/account state from snapshots and transaction events
+  events.py                  Reconnecting Server Events WebSocket feed
+  service.py                 Opt-in gate, submissions, operation status polling
 src/smart_trader/research/   Quantitative research package
 exness_minimal.py            Smoke script: discovery -> account -> candles -> ticks
 quant_research.py            Quantitative research entry point
@@ -51,11 +58,12 @@ python exness_minimal.py --refresh-ap     # ignore the cached Access Point and r
 
 Other options: `--instrument`, `--timeframe`, `--candles`, `--ticks-seconds`, `--env-file`, `--cache-file` (see `--help`).
 
-### Read-only desk
+### Desk
 
 ```powershell
 python -m smart_trader.desk
 python -m smart_trader.desk --port 8123 --env-file D:/path/to/.env
+$env:DESK_TRADING_ENABLED = "1"; python -m smart_trader.desk   # enable order entry
 ```
 
 Open <http://127.0.0.1:8000> after the startup line is printed. The terminal shows:
@@ -63,7 +71,8 @@ Open <http://127.0.0.1:8000> after the startup line is printed. The terminal sho
 - **Account bar**: balance, equity, used margin, free margin, margin level (derived), leverage, DEMO/REAL badge, account id.
 - **Market Watch**: live bid/ask/spread for the watchlist, pushed over WebSocket every 0.5 s from the ticks feed.
 - **Candlestick chart**: H1/H4/D1 tabs (default H1) backed by the local SQLite cache; the first load backfills history, later loads sync incrementally, and the in-progress bar is updated from live bids. The chart refreshes every 30 s.
-- **Toolbox**: read-only Positions and Orders tabs from the account snapshot (polled every 3 s).
+- **Toolbox**: Positions, Orders and History tabs. Positions/Orders come from the live trading state once the Server Events snapshot has arrived (REST snapshot fallback before that). Trading actions (Close position, Modify order, Cancel order) are enabled only when trading is enabled.
+- **New Order ticket**: market, limit and stop orders with volume bounds from instrument conditions, optional SL/TP and comment. The submit button is disabled while `DESK_TRADING_ENABLED` is off.
 
 Desk settings (in `.env` or environment variables; environment wins):
 
@@ -73,6 +82,7 @@ Desk settings (in `.env` or environment variables; environment wins):
 | `DESK_PORT` | `8000` | Bind port |
 | `DESK_WATCHLIST` | `EURUSD,GBPUSD,USDJPY,XAUUSD,US30,BTCUSD` | Comma-separated watchlist symbols (filtered to tradable instruments at startup) |
 | `DESK_DB_PATH` | `data/desk.sqlite` | SQLite database path (`data/` is gitignored) |
+| `DESK_TRADING_ENABLED` | `0` | `1`/`true`/`yes`/`on` enables order entry; otherwise the desk is read-only and rejects mutations with HTTP 400 |
 
 Desk HTTP API:
 
@@ -82,9 +92,19 @@ Desk HTTP API:
 - `GET /api/instruments` — tradable instruments, active watchlist, watchlist conditions
 - `GET /api/candles?instrument=EURUSD&timeframe=H1&bars=720` — cached/synced bid candles in ascending order (`H1`, `H4`, `D1`; `bars` optional, 1–5000)
 - `GET /api/quotes` — latest quote snapshot
+- `GET /api/trading/state` — local trading state (open positions, active orders, account state, operation history, events feed status, `enabled` flag)
+- `POST /api/trading/positions` — open a position at market (JSON: `instrument`, `side`, `volume`, optional `price`, `deviation`, `stop_loss_price`, `take_profit_price`, `comment`)
+- `POST /api/trading/orders` — place a pending `limit`/`stop` order (with `price`) or an `sltp` order for a `position_id`
+- `PATCH /api/trading/orders/{order_id}` — modify `price`, `stop_loss_price`, `take_profit_price` (send `null` to remove SL/TP); omitted fields stay unchanged
+- `DELETE /api/trading/orders/{order_id}` — cancel a pending/SLTP order
+- `DELETE /api/trading/positions/{position_id}` — close a position; optional query `volume` for a partial close, `price`, `deviation`, `close_by_position_id`
+- `GET /api/trading/operations/{operation_id}` — poll an asynchronous operation's status
 - `WS /ws/quotes` — pushes `{"type": "quotes", ...}` every 0.5 s
+- `WS /ws/trading` — pushes `{"type": "trading_state", ...}` every 0.5 s
 
-Candle history is cached in `data/desk.sqlite`; the service reads `max_candles_per_request` from `/limits` for pagination and paces candle requests to stay within the API's 2 requests/second limit. The desk is read-only: it never calls trading mutation endpoints.
+Trading endpoints accept an optional `Idempotency-Key` header (or a key is generated). Accepted mutations return HTTP 202 with `operation_id`, `client_request_id` and `status`; the final result arrives through the Server Events `transaction_event` stream (with GET operation polling as a fallback). All submitted requests are recorded in the `trading_operations` table of `data/desk.sqlite`. Trading is opt-in: mutation endpoints return HTTP 400 until `DESK_TRADING_ENABLED` is truthy.
+
+Candle history is cached in `data/desk.sqlite`; the service reads `max_candles_per_request` from `/limits` for pagination and paces candle requests to stay within the API's 2 requests/second limit.
 
 ## Tests
 
@@ -105,6 +125,13 @@ python -m pytest
 - `tests/test_quotes.py`: quote store and ticks feed subscribe/reconnect against a local WebSocket server
 - `tests/test_desk_service.py`: desk settings, account summary derivation, stale cache fallback
 - `tests/test_desk_api.py`: FastAPI routes, static assets, WebSocket quote pushes (needs `httpx`)
+- `tests/test_desk_trading_api.py`: FastAPI trading routes, error mapping, trading WebSocket
+- `tests/test_trading_validation.py`: volume/price/decimal rules, order payload builders, idempotency keys
+- `tests/test_trading_client.py`: signed mutation requests, idempotency keys, close-position query params
+- `tests/test_trading_audit.py`: SQLite audit log record/update/list and persistence
+- `tests/test_trading_state.py`: snapshots, transaction events, operation correlation, account state events
+- `tests/test_trading_events.py`: Server Events WebSocket feed subscribe/apply/reconnect against a local server
+- `tests/test_trading_service.py`: opt-in gate, duplicate key handling, error auditing, operation polling
 - `tests/test_research_*.py`: research indicators, strategies, backtest, and data helpers
 
 ## Quantitative research
@@ -129,7 +156,7 @@ python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research
 
 - Credentials live only in `.env` or environment variables: never committed, printed, or logged.
 - All timestamps are UTC.
-- Only read-only endpoints are used so far; write endpoints such as order placement come in later stages with idempotency keys and auditing.
+- Trading mutations are opt-in (`DESK_TRADING_ENABLED=1`), always carry an idempotency key, are correlated through `client_request_id` / `operation_id`, and are recorded in the local audit log. Never log signed headers or private keys.
 - All documentation, comments, commit messages, and PR descriptions are written in English.
 
 ## Third-party material

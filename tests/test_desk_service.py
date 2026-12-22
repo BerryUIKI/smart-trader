@@ -143,7 +143,7 @@ def test_instruments_payload_populates_and_caches_conditions(tmp_path):
 
 
 def test_load_desk_settings_defaults_and_overrides(tmp_path, monkeypatch):
-    for name in ("DESK_HOST", "DESK_PORT", "DESK_WATCHLIST", "DESK_DB_PATH"):
+    for name in ("DESK_HOST", "DESK_PORT", "DESK_WATCHLIST", "DESK_DB_PATH", "DESK_TRADING_ENABLED"):
         monkeypatch.delenv(name, raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text("", encoding="utf-8")
@@ -153,15 +153,21 @@ def test_load_desk_settings_defaults_and_overrides(tmp_path, monkeypatch):
     assert settings.port == 8000
     assert "EURUSD" in settings.watchlist and "XAUUSD" in settings.watchlist
     assert settings.db_path == tmp_path / "data" / "desk.sqlite"
+    assert settings.trading_enabled is False
 
     env_file.write_text(
-        "DESK_PORT=8123\nDESK_WATCHLIST= eurusd , xauusd,eurusd \nDESK_DB_PATH=custom/desk.db\n",
+        "DESK_PORT=8123\nDESK_WATCHLIST= eurusd , xauusd,eurusd \nDESK_DB_PATH=custom/desk.db\n"
+        "DESK_TRADING_ENABLED=true\n",
         encoding="utf-8",
     )
     settings = load_desk_settings(env_file)
     assert settings.port == 8123
     assert settings.watchlist == ("EURUSD", "XAUUSD")
     assert settings.db_path == tmp_path / "custom" / "desk.db"
+    assert settings.trading_enabled is True
+
+    env_file.write_text("DESK_TRADING_ENABLED=off\n", encoding="utf-8")
+    assert load_desk_settings(env_file).trading_enabled is False
 
     monkeypatch.setenv("DESK_PORT", "9000")
     assert load_desk_settings(env_file).port == 9000
@@ -173,6 +179,10 @@ def test_load_desk_settings_defaults_and_overrides(tmp_path, monkeypatch):
 
     env_file.write_text("DESK_PORT=70000\n", encoding="utf-8")
     with pytest.raises(ConfigError):
+        load_desk_settings(env_file)
+
+    env_file.write_text("DESK_TRADING_ENABLED=maybe\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="DESK_TRADING_ENABLED"):
         load_desk_settings(env_file)
 
 
