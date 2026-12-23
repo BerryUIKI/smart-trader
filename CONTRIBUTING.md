@@ -22,6 +22,11 @@ Exness Trading API v1.0.2.
     the order path, LLM access stays disabled by default, and prompts must
     not include credentials, account IDs, order/position IDs, or signed
     headers.
+  - The live profile is isolated by design: use a dedicated live env file
+    (for example `.env.real`) and state directory, keep `LIVE_TRADING_ACK=1`
+    as an explicit gate for live order entry, never disable live risk gates
+    or stage caps, and never allow `RUNNER_MODE=demo` in the live profile.
+    Preflight and report helpers must stay GET-only and mask account IDs.
 - Use a demo account for any manual integration testing. Do not run
   automated tests against real accounts or the live Exness environment.
 
@@ -56,6 +61,7 @@ python -m smart_trader.runner status
 python -m smart_trader.runner once --wait-quotes 15
 python -m smart_trader.intelligence status
 python -m smart_trader.intelligence brief --no-llm
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real preflight --offline
 python quant_research.py run --timeframe H4 --no-fetch --output-dir research_h4
 ```
 

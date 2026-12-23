@@ -30,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Expanded research indicator and strategy library: EMA, MACD, stochastic,
   and ATR indicators plus `trend_macd` and `meanrev_stochastic` candidate
   families (87 candidates across 7 families).
+- Isolated live-deployment profile (`smart_trader.live`, entry point
+  `python -m smart_trader.live status|preflight|report|desk`): loads
+  configuration only from a dedicated live env file (for example
+  `.env.real`), ignores ambient runtime environment variables, forces
+  SQLite databases, caches, the kill switch, reports, and the model registry
+  under `LIVE_STATE_DIR`, and rejects path overlaps with a sibling demo
+  `.env` profile. Adds static live safety checks, GET-only account
+  preflight, staged risk caps (`observation`, `standard`, `scaled`), an
+  explicit `LIVE_TRADING_ACK=1` gate for live order entry, rejection of
+  `RUNNER_MODE=demo`, observation/scaling checklist metrics, and a daily
+  live-operations Markdown report with masked account identifiers.
 
 ### Changed
 

@@ -6,7 +6,7 @@
 
 An intelligent trading desk built on the Exness Trading API v1.0.2, aiming to become an MT5-like terminal: multi-instrument quotes and charts, orders/positions/history, risk gates, backtesting, automated strategies, and rule / ML / LLM research support.
 
-Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, **Stage 2 (trading execution layer and opt-in order entry)**, **Stage 3 (risk gates, reconciliation, trading history, and kill switch)**, **Stage 4 (strategy runner, paper broker, and forward-test reporting)**, and **Stage 5 (read-only intelligence: advisory briefs/reviews, optional Claude narrative, offline ML research, and expanded strategies)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Stage 3 adds pre-trade risk gates (`smart_trader.risk`) with an audit trail and a file-based kill switch, order/deal history sync with cursor pagination into SQLite, and a reconciliation pass (pending operations, REST snapshot, recent history) that runs at desk startup and on demand. Stage 4 adds the `smart_trader.runner` package: a closed-bar strategy runner reusing the research strategies, ATR-based stops and risk-per-trade sizing, a SQLite paper broker for forward testing, signal-only dry-run mode, opt-in demo execution through `TradingService`, a per-intent decision audit, a daily Markdown report, and a CLI (`python -m smart_trader.runner`). Stage 5 adds the `smart_trader.intelligence` package: deterministic daily briefs and trade reviews built from local audits, runner/paper state, account summaries, quotes, and cached candles, with an optional Claude-authored narrative that stays advisory and never enters the order path; an offline ML pipeline (causal features, three-class logistic regression, validation-selected confidence thresholds, promotion gates, JSON model registry, and rolling walk-forward evaluation); and an expanded research indicator/strategy library (EMA, MACD, stochastic, ATR, `trend_macd`, `meanrev_stochastic`). The desk exposes the intelligence reports in an Insights tab. Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`; runner execution defaults to simulated paper mode and requires explicit configuration. Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
+Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, **Stage 2 (trading execution layer and opt-in order entry)**, **Stage 3 (risk gates, reconciliation, trading history, and kill switch)**, **Stage 4 (strategy runner, paper broker, and forward-test reporting)**, **Stage 5 (read-only intelligence: advisory briefs/reviews, optional Claude narrative, offline ML research, and expanded strategies)**, and **Stage 6 (isolated live-deployment profile: separate env/state, GET-only preflight, staged risk caps, explicit live acknowledgement, observation/scaling checklist, and daily live report)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Stage 3 adds pre-trade risk gates (`smart_trader.risk`) with an audit trail and a file-based kill switch, order/deal history sync with cursor pagination into SQLite, and a reconciliation pass (pending operations, REST snapshot, recent history) that runs at desk startup and on demand. Stage 4 adds the `smart_trader.runner` package: a closed-bar strategy runner reusing the research strategies, ATR-based stops and risk-per-trade sizing, a SQLite paper broker for forward testing, signal-only dry-run mode, opt-in demo execution through `TradingService`, a per-intent decision audit, a daily Markdown report, and a CLI (`python -m smart_trader.runner`). Stage 5 adds the `smart_trader.intelligence` package: deterministic daily briefs and trade reviews built from local audits, runner/paper state, account summaries, quotes, and cached candles, with an optional Claude-authored narrative that stays advisory and never enters the order path; an offline ML pipeline (causal features, three-class logistic regression, validation-selected confidence thresholds, promotion gates, JSON model registry, and rolling walk-forward evaluation); and an expanded research indicator/strategy library (EMA, MACD, stochastic, ATR, `trend_macd`, `meanrev_stochastic`). The desk exposes the intelligence reports in an Insights tab. Stage 6 adds the `smart_trader.live` package (`python -m smart_trader.live status|preflight|report|desk`): a dedicated live env file and state directory, isolation checks against the sibling demo profile, GET-only account preflight, stage-capped live risk limits, an explicit `LIVE_TRADING_ACK=1` gate, rejection of `RUNNER_MODE=demo`, and daily live-operations reports with observation/scaling checklists. Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`; runner execution defaults to simulated paper mode and requires explicit configuration. Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 ## Directory structure
 
@@ -61,10 +61,18 @@ src/smart_trader/intelligence/ Advisory briefs, reviews, and offline ML research
   ml.py                      Logistic model training, gates, walk-forward, registry, ML reports/CSVs
   store.py                   SQLite report history
   __main__.py                python -m smart_trader.intelligence status|models|brief|review|train|walk-forward
+src/smart_trader/live/       Isolated live-deployment profile and operations
+  config.py                  LIVE_* settings, isolated paths, stage risk caps, static safety checks
+  preflight.py               Read-only live preflight checks and masked account summaries
+  observation.py             Observation metrics and manual scaling checklist
+  status.py                  Offline live status payload
+  report.py                  Daily live-operations Markdown report
+  service.py                 Build the isolated live DeskService from a validated profile
+  __main__.py                python -m smart_trader.live status|preflight|report|desk
 src/smart_trader/research/   Quantitative research package (cached candles, indicators, strategies, backtest, walk-forward)
 exness_minimal.py            Smoke script: discovery -> account -> candles -> ticks
 quant_research.py            Quantitative research entry point
-tests/                       pytest unit tests + mock e2e + desk API + intelligence tests
+tests/                       pytest unit tests + mock e2e + desk API + intelligence + live tests
 doc/exness-api/              Local Exness API reference snapshot (OpenAPI + pages)
 ```
 
@@ -209,6 +217,54 @@ The desk starts the runner loop automatically only when `RUNNER_ENABLED=1`; **St
 | `RUNNER_ATR_STOP_MULTIPLIER` | `2.0` | Stop distance = ATR × multiplier |
 | `RUNNER_TAKE_PROFIT_RR` | `2.0` | Take-profit distance = stop distance × RR |
 
+### Live deployment profile (isolation, preflight, staged risk, daily report)
+
+The `smart_trader.live` package is the guarded path for a real account. It is **off by default in the sense that live order entry requires two explicit switches** and it never reuses demo credentials or runtime state.
+
+- **Dedicated env file**: live configuration is read only from a dedicated file such as `.env.real` (`--env-file` or `LIVE_ENV_FILE`; `.env` is rejected). Ambient `EXN_*`, `DESK_*`, `RISK_*`, `RUNNER_*`, `INTEL_*`, `LIVE_*`, and `ANTHROPIC_API_KEY` environment variables are ignored while loading the live profile, so a shell configured for the demo desk cannot leak credentials, paths, or switches into live mode.
+- **Isolated state**: all live runtime paths are forced under `LIVE_STATE_DIR` (default `data/live`): `desk.sqlite`, `runner.sqlite`, `intelligence.sqlite`, `KILL_SWITCH`, `reports/`, `models/`, and `.cache/`. Preflight fails if any live path overlaps the paths of a sibling demo `.env` profile.
+- **Explicit live acknowledgement**: live order entry is armed only when both `DESK_TRADING_ENABLED=1` and `LIVE_TRADING_ACK=1` are present in the live env file. `DESK_TRADING_ENABLED=1` without `LIVE_TRADING_ACK=1` fails preflight and cannot start the live desk; otherwise the live desk runs read-only.
+- **Risk gates forced on**: `RISK_ENABLED=0`, `RISK_REQUIRE_STOP_LOSS=0`, or `RISK_REQUIRE_TAKE_PROFIT=0` fail preflight. The live kill switch is always the isolated `LIVE_STATE_DIR/KILL_SWITCH` file; an active kill switch fails preflight.
+- **Real account check**: preflight uses GET-only calls to verify `is_demo=false` (unless `LIVE_REQUIRE_REAL_ACCOUNT=0`), `account_id` matches, and reports `trade_mode` / `account_status` issues. It never submits, modifies, or cancels orders.
+- **No demo runner on live**: `RUNNER_MODE=demo` is rejected in the live profile because it would submit to whatever account the credentials belong to. Runner evaluation remains paper/signal only; live order entry is manual through the live desk.
+- **Staged risk caps**: configured risk limits are tightened (with a warning) to the active stage cap; stricter operator limits are preserved. Scaling is manual and never automatic.
+
+| Stage | Name | Risk/trade | Max positions / instrument | Max pending | Notional ratio | Margin ratio | Daily loss | Quote age |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `1` | `observation` (default) | 0.25% | 1 / 1 | 1 | 1.0× | 0.15 | 1.0% | 15 s |
+| `2` | `standard` | 0.50% | 2 / 1 | 2 | 2.0× | 0.25 | 1.5% | 15 s |
+| `3` | `scaled` | 1.00% | 4 / 2 | 4 | 3.0× | 0.40 | 2.5% | 15 s |
+
+```powershell
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real status
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real preflight --offline
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real preflight
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real report --offline
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real report
+python -m smart_trader.live --env-file D:/smart-trader-live/.env.real desk
+```
+
+- `status` prints isolation paths, stage caps, effective risk limits, trading gate state, safety checks, and the observation checklist as JSON.
+- `preflight` runs local safety checks and (unless `--offline`) GET-only account/snapshot checks; `--json` prints the full payload. It exits 2 when any check fails.
+- `report` writes `LIVE_STATE_DIR/reports/live_YYYY-MM-DD.md` with safety checks, effective limits, observation metrics/checklist, account/exposure snapshot, recent operations, risk decisions, and cached deals. It includes a read-only account snapshot unless `--offline` is passed; account identifiers are masked and order/position/deal IDs are omitted.
+- `desk` starts the isolated live desk with stage-capped risk limits and the live trading gate. The UI and API are the same as the normal desk, but all state is isolated and live order entry is read-only unless both switches are set.
+- **Observation and scaling checklist**: observation starts at `LIVE_OBSERVATION_START` or the first live trading operation. The daily report/status shows recorded days, closed deals, trading operation errors/pending operations, kill-switch state, and whether the manual checklist for the next stage passes (`LIVE_MIN_OBSERVATION_DAYS`, `LIVE_MIN_CLOSED_DEALS`). Passing never changes the stage automatically; update `LIVE_STAGE` deliberately after review.
+
+Live profile settings (from the dedicated live env file; never reuse `.env`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LIVE_ENV_FILE` or `--env-file` | `.env.real` | Dedicated live env file (selected before the live profile scrubs ambient config variables) |
+| `LIVE_STATE_DIR` | `data/live` | Isolated live runtime directory (relative paths resolve against the live env file directory) |
+| `LIVE_STAGE` | `1` | `1` observation, `2` standard, `3` scaled |
+| `LIVE_TRADING_ACK` | `0` | `1` required together with `DESK_TRADING_ENABLED=1` to arm live order entry |
+| `LIVE_REQUIRE_REAL_ACCOUNT` | `1` | Require preflight to verify `is_demo=false` |
+| `LIVE_OBSERVATION_START` | unset | Optional ISO-8601 UTC observation start; defaults to the first live trading operation |
+| `LIVE_MIN_OBSERVATION_DAYS` | `14` | Minimum observed days for the next-stage checklist |
+| `LIVE_MIN_CLOSED_DEALS` | `10` | Minimum cached close deals for the next-stage checklist |
+
+The live profile has unit tests with fake sessions and offline stores; **no live or demo order was submitted as part of Stage 6 verification**. Always run `preflight`, start with stage 1 and a small live account allocation, and verify the account in the Exness portal before arming `LIVE_TRADING_ACK=1`.
+
 ### Intelligence: advisory briefs, reviews, and ML research
 
 The `smart_trader.intelligence` package is **read-only and advisory**. `IntelligenceService` receives read interfaces to local audits, runner/paper state, account summaries, quotes, and cached candles — it holds no trading client and can never submit, modify, or cancel orders. Deterministic Markdown briefs and reviews are always generated first; the optional Claude narrative is layered on top and any LLM failure falls back to the deterministic report (recorded in `llm_error`). Reports are saved under `INTEL_REPORT_DIR` and recorded in `INTEL_DB_PATH`.
@@ -298,6 +354,10 @@ GitHub Actions runs the test suite on Python 3.10, 3.11, and 3.12 plus the offli
 - `tests/test_intelligence_briefing.py`: deterministic and LLM briefs/reviews, context sanitization, LLM fallback, report files/store
 - `tests/test_intelligence_ml.py`: causal features, labels, logistic training, threshold selection, promotion gates, registry, walk-forward reports
 - `tests/test_intelligence_cli.py`: offline CLI `status`, `models`, `brief`, `review`, `train`, and `walk-forward`
+- `tests/test_live_config.py`: `LIVE_*` settings/caps, env-file isolation, path isolation, static checks, live service wiring
+- `tests/test_live_preflight.py`: offline and GET-only account preflight, demo/wrong-account detection, error checks
+- `tests/test_live_report.py`: observation metrics, scaling checklist, status payload, daily report rendering/storage
+- `tests/test_live_cli.py`: `smart_trader.live` `status`, `preflight`, `report`, and desk parser
 
 ## Quantitative research
 
@@ -325,7 +385,8 @@ python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research
 - Trading mutations are opt-in (`DESK_TRADING_ENABLED=1`), always carry an idempotency key, are correlated through `client_request_id` / `operation_id`, pass pre-trade risk gates, and are recorded in the local trading and risk audit tables. Never log signed headers or private keys.
 - The strategy runner is paper-first (`RUNNER_MODE=paper` or `signal`); `demo` mode requires explicit `RUNNER_MODE=demo` and `RUNNER_ENABLED=1`, and runner fills or decisions are simulation/audit output unless demo orders are confirmed through `TradingService`.
 - The intelligence layer is advisory and read-only: it holds no trading client, cannot submit/modify/cancel orders, keeps LLM access disabled by default, strips account/order/position identifiers and credentials before any LLM request, and falls back to deterministic reports on LLM errors. LLM narratives and ML models are research artifacts, not trading instructions or automatic execution logic.
-- Local runtime state lives under the gitignored `data/` directory: `data/desk.sqlite` (desk/risk/history), `data/runner.sqlite` (paper/runner state), `data/intelligence.sqlite` (reports), `data/intel_reports/` (Markdown reports), `data/models/` (promoted ML models), and the kill switch (`data/KILL_SWITCH` by default).
+- The live profile is isolated by design: use a dedicated `.env.real` and `LIVE_STATE_DIR`, arm order entry only with both `DESK_TRADING_ENABLED=1` and `LIVE_TRADING_ACK=1`, never disable live risk gates or stage caps, and never use `RUNNER_MODE=demo` in the live profile. Live preflight/report account reads are GET-only and mask account IDs; live scaling is a manual decision.
+- Local runtime state lives under the gitignored `data/` directory: `data/desk.sqlite` (desk/risk/history), `data/runner.sqlite` (paper/runner state), `data/intelligence.sqlite` (reports), `data/intel_reports/` (Markdown reports), `data/models/` (promoted ML models), `data/live/` (isolated live state), and the kill switch (`data/KILL_SWITCH` by default). `.env.*` files such as `.env.real` are gitignored.
 - All documentation, comments, commit messages, and PR descriptions are written in English.
 
 ## Third-party material
@@ -342,7 +403,7 @@ Trading leveraged foreign exchange, metals, indices, and crypto carries a high r
 You are responsible for your own credentials, account settings, and orders:
 
 - Keep credentials in `.env` or environment variables and never share them.
-- Trading is disabled by default; enable it deliberately and test on a demo account first.
+- Trading is disabled by default; enable it deliberately and test on a demo account first. For live use, run `python -m smart_trader.live preflight`, start at `LIVE_STAGE=1`, and keep `LIVE_TRADING_ACK=0` until you have verified the isolated live profile and account.
 - The desk is a local, single-user application with no built-in authentication. Keep it bound to `127.0.0.1` (the default) or place it behind an authenticated TLS reverse proxy.
 - Use the pre-trade risk gates and kill switch as a safety net, not as a guarantee.
 
