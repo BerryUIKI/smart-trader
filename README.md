@@ -1,8 +1,12 @@
 # SmartTrader
 
+[![CI](https://github.com/BerryUIKI/smart-trader/actions/workflows/ci.yml/badge.svg)](https://github.com/BerryUIKI/smart-trader/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+
 An intelligent trading desk built on the Exness Trading API v1.0.2, aiming to become an MT5-like terminal: multi-instrument quotes and charts, orders/positions/history, risk gates, backtesting, automated strategies, and rule / ML / LLM research support.
 
-Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, **Stage 2 (trading execution layer and opt-in order entry)**, **Stage 3 (risk gates, reconciliation, trading history, and kill switch)**, and **Stage 4 (strategy runner, paper broker, and forward-test reporting)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Stage 3 adds pre-trade risk gates (`smart_trader.risk`) with an audit trail and a file-based kill switch, order/deal history sync with cursor pagination into SQLite, and a reconciliation pass (pending operations, REST snapshot, recent history) that runs at desk startup and on demand. Stage 4 adds the `smart_trader.runner` package: a closed-bar strategy runner reusing the research strategies, ATR-based stops and risk-per-trade sizing, a SQLite paper broker for forward testing, signal-only dry-run mode, opt-in demo execution through `TradingService`, a per-intent decision audit, a daily Markdown report, and a CLI (`python -m smart_trader.runner`). Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`; runner execution defaults to simulated paper mode and requires explicit configuration.
+Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, **Stage 2 (trading execution layer and opt-in order entry)**, **Stage 3 (risk gates, reconciliation, trading history, and kill switch)**, and **Stage 4 (strategy runner, paper broker, and forward-test reporting)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Stage 3 adds pre-trade risk gates (`smart_trader.risk`) with an audit trail and a file-based kill switch, order/deal history sync with cursor pagination into SQLite, and a reconciliation pass (pending operations, REST snapshot, recent history) that runs at desk startup and on demand. Stage 4 adds the `smart_trader.runner` package: a closed-bar strategy runner reusing the research strategies, ATR-based stops and risk-per-trade sizing, a SQLite paper broker for forward testing, signal-only dry-run mode, opt-in demo execution through `TradingService`, a per-intent decision audit, a daily Markdown report, and a CLI (`python -m smart_trader.runner`). Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`; runner execution defaults to simulated paper mode and requires explicit configuration. Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 ## Directory structure
 
@@ -168,7 +172,7 @@ Modes (`RUNNER_MODE`):
 
 - `paper` (default): market fills go to the local SQLite paper broker at the live ask/bid; SL/TP levels are monitored on each pass and close at the current bid/ask when crossed; swap, commission, and slippage beyond the quoted spread are not modeled. The paper account, deals, equity snapshots, and runner state live in `RUNNER_DB_PATH` (`data/runner.sqlite` by default).
 - `signal`: runs sizing and the risk gates but records decisions without any execution (dry-run).
-- `demo`: submits accepted orders on the Exness demo account through `TradingService`, so the desk's risk gates, idempotency keys, Server Events tracking, and trading audit apply. Requires both `RUNNER_MODE=demo` and `RUNNER_ENABLED=1`; it is never enabled by default.
+- `demo`: submits accepted orders on the Exness demo account through `TradingService`, so the desk's risk gates, idempotency keys, Server Events tracking, and trading audit apply. Requires both `RUNNER_MODE=demo` and `RUNNER_ENABLED=1`; it is never enabled by default. Demo execution is covered by tests with a simulated trading service; validate it on a demo account before relying on it, and keep `RUNNER_MODE=paper` or `signal` for routine forward testing.
 
 The desk starts the runner loop automatically only when `RUNNER_ENABLED=1`; **Strategies → Run now** and `POST /api/runner/run` work manually in `paper`/`signal` mode even when auto-start is off. A Markdown report is written to `RUNNER_REPORT_PATH` once per UTC day on the first run of the day and on demand.
 
@@ -195,6 +199,8 @@ The desk starts the runner loop automatically only when `RUNNER_ENABLED=1`; **St
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+GitHub Actions runs the test suite on Python 3.10, 3.11, and 3.12 plus the offline signing self-test (`.github/workflows/ci.yml`). The tests need no credentials or network access.
 
 - `tests/test_signing.py`: official signing test vector (hex / PEM), body_hash, idempotency key
 - `tests/test_config.py`: .env parsing, URL validation, configuration overrides
@@ -258,6 +264,27 @@ python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research
 
 - `src/smart_trader/desk/static/vendor/lightweight-charts.standalone.production.js` is TradingView Lightweight Charts v4.2.0, vendored under the Apache License 2.0 (license header preserved).
 - `doc/exness-api/` is a snapshot of the Exness Developer Portal documentation kept for local reference; it remains the property of Exness and is not project documentation.
+
+## Disclaimer and trading risk
+
+SmartTrader is software for research, paper trading, and self-hosted execution through the Exness API. It is not affiliated with, endorsed by, or sponsored by Exness. "Exness" and related marks belong to their respective owners.
+
+Trading leveraged foreign exchange, metals, indices, and crypto carries a high risk of loss. Nothing in this repository is investment advice or a recommendation to trade. Research results and backtests are in-sample or walk-forward simulations that do not model swap, commission, or slippage beyond quoted spreads, and past performance does not guarantee future results.
+
+You are responsible for your own credentials, account settings, and orders:
+
+- Keep credentials in `.env` or environment variables and never share them.
+- Trading is disabled by default; enable it deliberately and test on a demo account first.
+- The desk is a local, single-user application with no built-in authentication. Keep it bound to `127.0.0.1` (the default) or place it behind an authenticated TLS reverse proxy.
+- Use the pre-trade risk gates and kill switch as a safety net, not as a guarantee.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and pull request guidelines. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md); do not open public issues for security problems.
+
+## License
+
+SmartTrader is released under the [Apache License 2.0](LICENSE).
 
 ## License
 

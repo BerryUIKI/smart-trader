@@ -8,6 +8,8 @@ SmartTrader is a Python 3.10+ client and trading desk for the Exness Trader API 
 
 All documentation, code comments, commit messages, and PR descriptions in this repository are written in English.
 
+Open-source project files live alongside the code: `LICENSE` (Apache-2.0), `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, and issue/PR templates under `.github/`. Keep them accurate when adding features, dependencies, or entry points.
+
 ## Commands
 
 Install the runtime and development dependencies from the repository root:
@@ -26,7 +28,7 @@ python exness_minimal.py --self-test
 
 This validates both hex and PEM private-key handling against the documented test vector and needs no credentials or network access. Current status: both `EXN-DATA` and `EXN-SIGN` checks pass (exit 0).
 
-`pyproject.toml` configures pytest with `pythonpath = ["src"]` and `testpaths = ["tests"]`. Run all tests with `python -m pytest` and a single test with `python -m pytest tests/test_mock_e2e.py::test_exness_minimal_against_mock`. `tests/test_mock_e2e.py` starts a local mock REST + WebSocket server and runs the real smoke script against it; `tests/test_quotes.py` uses a local `websockets.sync.server`; `tests/test_desk_api.py` uses FastAPI's `TestClient` (requires `httpx`) with a fake service.
+`pyproject.toml` configures pytest with `pythonpath = ["src"]` and `testpaths = ["tests"]`. Run all tests with `python -m pytest` and a single test with `python -m pytest tests/test_mock_e2e.py::test_exness_minimal_against_mock`. `tests/test_mock_e2e.py` starts a local mock REST + WebSocket server and runs the real smoke script against it; `tests/test_quotes.py` uses a local `websockets.sync.server`; `tests/test_desk_api.py` uses FastAPI's `TestClient` (requires `httpx`) with a fake service. CI (`.github/workflows/ci.yml`) installs `requirements-dev.txt`, runs `python exness_minimal.py --self-test`, and runs the test suite on Python 3.10, 3.11, and 3.12; the tests need no credentials or network access.
 
 The smoke script reads credentials from `.env` in the repository root (environment variables take precedence) and walks through access-point discovery, account details, candle data, and ticks:
 
