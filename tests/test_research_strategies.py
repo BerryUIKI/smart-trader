@@ -33,10 +33,10 @@ def test_candidate_grid_is_complete() -> None:
     candidates = build_candidates()
     families = {candidate.family for candidate in candidates}
     assert families == {
-        "trend_sma", "breakout_donchian", "meanrev_bollinger",
-        "meanrev_rsi", "momentum_ts",
+        "trend_sma", "trend_macd", "breakout_donchian", "meanrev_bollinger",
+        "meanrev_rsi", "meanrev_stochastic", "momentum_ts",
     }
-    assert len(candidates) == 75
+    assert len(candidates) == 87
     assert len({candidate.label for candidate in candidates}) == len(candidates)
 
 

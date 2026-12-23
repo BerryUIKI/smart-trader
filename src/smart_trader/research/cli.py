@@ -7,23 +7,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..exness import (
-    AccessPointCache,
     ApiError,
     ConfigError,
-    ExnessClient,
     TransportError,
     format_api_error,
-    load_config,
-    resolve_access_point,
 )
 from .backtest import PERIODS_PER_YEAR
 from .data import (
-    Bar,
-    cache_path,
-    candle_request_limits,
-    fetch_candles_cached,
     format_time,
-    load_bars,
     parse_time,
 )
 from .rolling import (
@@ -46,8 +37,8 @@ from .search import (
     write_symbol_csv,
 )
 from .strategies import Candidate, build_candidates, buy_and_hold_signals
+from .universe import DEFAULT_INSTRUMENTS, load_universe
 
-DEFAULT_INSTRUMENTS = "EURUSD,GBPUSD,USDJPY,XAUUSD,USOIL,US30"
 DEFAULT_START = "2022-12-01T00:00:00Z"
 DEFAULT_TRAIN_END = "2024-12-01T00:00:00Z"
 DEFAULT_VAL_END = "2025-12-01T00:00:00Z"
@@ -57,59 +48,13 @@ def _default_end() -> str:
     return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0).isoformat()
 
 
-def _instrument_list(raw: str) -> list[str]:
-    instruments = [item.strip().upper() for item in raw.split(",") if item.strip()]
-    if not instruments:
-        raise ConfigError("at least one instrument is required")
-    return instruments
-
-
-def _build_client(args: argparse.Namespace) -> tuple[object, ExnessClient, str]:
-    env_file = Path(args.env_file).expanduser().resolve()
-    config = load_config(env_file)
-    client = ExnessClient(config)
-    cache = AccessPointCache(Path(args.ap_cache).expanduser().resolve())
-    access_point, _ = resolve_access_point(client, config, cache=cache, refresh=args.refresh_ap)
-    return config, client, access_point
-
-
-def _load_universe(args: argparse.Namespace) -> dict[str, list[Bar]]:
-    instruments = _instrument_list(args.instruments)
-    cache_dir = Path(args.cache_dir).expanduser().resolve()
-
-    if args.no_fetch:
-        result: dict[str, list[Bar]] = {}
-        for instrument in instruments:
-            path = cache_path(cache_dir, instrument, args.timeframe)
-            bars = load_bars(path)
-            if not bars:
-                raise ConfigError(f"not found in cache: {instrument} {args.timeframe}: {path}")
-            result[instrument] = bars
-            print(f"{instrument}: {len(bars)} bars (cache)")
-        return result
-
-    config, client, access_point = _build_client(args)
-    max_candles, min_interval = candle_request_limits(client, config, access_point)
-    print(f"limits: max_candles={max_candles}, request_interval={min_interval:.2f}s")
-    result = {}
-    for instrument in instruments:
-        bars = fetch_candles_cached(
-            client, config, access_point, instrument, args.timeframe,
-            args.start, args.end, cache_dir,
-            refresh=args.refresh, max_candles=max_candles, min_interval=min_interval,
-        )
-        result[instrument] = bars
-        print(f"{instrument}: {len(bars)} bars [{args.start} -> {args.end}]")
-    return result
-
-
 def _cmd_fetch(args: argparse.Namespace) -> int:
-    _load_universe(args)
+    load_universe(args)
     return 0
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    bars_by_symbol = _load_universe(args)
+    bars_by_symbol = load_universe(args)
     if not bars_by_symbol:
         raise ConfigError("no data available for backtesting")
 
@@ -173,7 +118,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_rolling(args: argparse.Namespace) -> int:
-    bars_by_symbol = _load_universe(args)
+    bars_by_symbol = load_universe(args)
     if not bars_by_symbol:
         raise ConfigError("no data available for rolling validation")
 

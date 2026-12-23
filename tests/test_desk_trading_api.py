@@ -65,6 +65,29 @@ class FakeTradingService:
             "markdown": "# SmartTrader Strategy Runner Report",
             "generated_at": 1.0,
         }
+        self.intel_status_payload = {
+            "enabled": True,
+            "advisory_only": True,
+            "llm": {"enabled": False, "available": False, "provider": "anthropic"},
+            "reports": {"total": 0, "daily_brief": 0, "trade_review": 0},
+            "models": [],
+            "checked_at": 1.0,
+        }
+        self.intel_reports_payload = {
+            "kind": None, "count": 1,
+            "reports": [{"id": 1, "kind": "daily_brief", "mode": "deterministic",
+                         "content_md": "# SmartTrader Daily Brief"}],
+        }
+        self.intel_brief_payload = {
+            "id": 1, "kind": "daily_brief", "mode": "deterministic", "model": None,
+            "llm_error": None, "content_md": "# SmartTrader Daily Brief",
+            "suggestions": [], "context": {"day": "2026-12-23"}, "metrics": {},
+        }
+        self.intel_review_payload = {
+            "id": 2, "kind": "trade_review", "mode": "deterministic", "model": None,
+            "llm_error": None, "content_md": "# SmartTrader Trade Review",
+            "suggestions": [], "context": {"kind": "trade_review"}, "metrics": {},
+        }
 
     def start(self):
         pass
@@ -128,6 +151,24 @@ class FakeTradingService:
 
     def runner_report(self):
         return self._data_result("runner_report", (), self.runner_report_payload)
+
+    def intelligence_status(self):
+        return self._data_result("intelligence_status", (), self.intel_status_payload)
+
+    def intelligence_reports(self, kind=None, limit=20, include_content=True):
+        return self._data_result(
+            "intelligence_reports", (kind, limit, include_content), self.intel_reports_payload,
+        )
+
+    def intelligence_brief(self, use_llm=None, timeframe=None):
+        return self._data_result(
+            "intelligence_brief", (use_llm, timeframe), self.intel_brief_payload,
+        )
+
+    def intelligence_review(self, limit=50, use_llm=None, timeframe=None):
+        return self._data_result(
+            "intelligence_review", (limit, use_llm, timeframe), self.intel_review_payload,
+        )
 
 
 def test_trading_state_endpoint():
@@ -360,5 +401,67 @@ def test_runner_routes():
 
         service.error = ApiError(503, 2, "SYSTEM_TEMPORARY_UNAVAILABLE")
         unavailable = client.get("/api/runner/status")
+        assert unavailable.status_code == 502
+        assert "HTTP 503" in unavailable.json()["error"]
+
+
+def test_intelligence_routes():
+    service = FakeTradingService()
+    app = create_app(service)
+    with TestClient(app) as client:
+        status = client.get("/api/intel/status")
+        assert status.status_code == 200
+        assert status.json()["advisory_only"] is True
+        assert service.calls[-1] == ("intelligence_status", ())
+
+        reports = client.get(
+            "/api/intel/reports",
+            params={"kind": "daily_brief", "limit": 5, "include_content": "false"},
+        )
+        assert reports.status_code == 200
+        assert reports.json()["reports"][0]["content_md"] == "# SmartTrader Daily Brief"
+        assert service.calls[-1] == ("intelligence_reports", ("daily_brief", 5, False))
+
+        default_reports = client.get("/api/intel/reports")
+        assert default_reports.status_code == 200
+        assert service.calls[-1] == ("intelligence_reports", (None, 20, True))
+
+        brief = client.post("/api/intel/brief", json={"use_llm": True, "timeframe": "H4"})
+        assert brief.status_code == 200
+        assert brief.json()["kind"] == "daily_brief"
+        assert service.calls[-1] == ("intelligence_brief", (True, "H4"))
+
+        default_brief = client.post("/api/intel/brief")
+        assert default_brief.status_code == 200
+        assert service.calls[-1] == ("intelligence_brief", (None, None))
+
+        review = client.post(
+            "/api/intel/review",
+            params={"limit": 25},
+            json={"use_llm": False, "timeframe": "D1"},
+        )
+        assert review.status_code == 200
+        assert review.json()["kind"] == "trade_review"
+        assert service.calls[-1] == ("intelligence_review", (25, False, "D1"))
+
+        bad_use_llm = client.post("/api/intel/brief", json={"use_llm": "yes"})
+        assert bad_use_llm.status_code == 400
+        assert "use_llm must be true or false" in bad_use_llm.json()["error"]
+        bad_timeframe = client.post("/api/intel/brief", json={"timeframe": 5})
+        assert bad_timeframe.status_code == 400
+        assert "timeframe must be a string" in bad_timeframe.json()["error"]
+
+        assert client.get("/api/intel/reports", params={"limit": 0}).status_code == 422
+        assert client.get("/api/intel/reports", params={"limit": 101}).status_code == 422
+        assert client.post("/api/intel/review", params={"limit": 0}).status_code == 422
+        assert client.post("/api/intel/review", params={"limit": 501}).status_code == 422
+
+        service.error = ConfigError("LLM reports are disabled. Set INTEL_LLM_ENABLED=1 to enable them.")
+        blocked = client.post("/api/intel/brief", json={"use_llm": True})
+        assert blocked.status_code == 400
+        assert "INTEL_LLM_ENABLED=1" in blocked.json()["error"]
+
+        service.error = ApiError(503, 2, "SYSTEM_TEMPORARY_UNAVAILABLE")
+        unavailable = client.get("/api/intel/status")
         assert unavailable.status_code == 502
         assert "HTTP 503" in unavailable.json()["error"]

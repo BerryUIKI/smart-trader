@@ -17,6 +17,9 @@ from ..exness.errors import ApiError, ConfigError, TransportError
 from ..exness.market_data import TIMEFRAME_SECONDS
 from ..exness.session import ExnessSession
 from ..exness.transport import ExnessClient
+from ..intelligence.config import IntelligenceSettings, load_intelligence_settings
+from ..intelligence.service import IntelligenceService
+from ..intelligence.store import IntelligenceStore
 from ..risk.audit import RiskAuditLog
 from ..risk.config import RiskSettings, load_risk_settings
 from ..risk.engine import RiskEngine
@@ -50,7 +53,8 @@ class DeskService:
                  session: ExnessSession | None = None, client: ExnessClient | None = None,
                  cache: AccessPointCache | None = None,
                  risk_settings: RiskSettings | None = None,
-                 runner_settings: RunnerSettings | None = None):
+                 runner_settings: RunnerSettings | None = None,
+                 intelligence_settings: IntelligenceSettings | None = None):
         self.config = config
         self.settings = settings
         self.store = store or Store(settings.db_path)
@@ -114,6 +118,27 @@ class DeskService:
             risk=self.paper_risk,
             trading=self.trading,
             account_provider=self.account_summary,
+        )
+        self.intel_settings = intelligence_settings or load_intelligence_settings(
+            env_file, base_dir=env_file.parent
+        )
+        self.intel_store = IntelligenceStore(self.intel_settings.db_path)
+        self.intel = IntelligenceService(
+            self.intel_settings,
+            store=self.intel_store,
+            trading_audit=self.trading_audit,
+            risk_audit=self.risk_audit,
+            runner_store=self.runner_store,
+            history_store=self.history_store,
+            paper=self.paper,
+            trading_state=self.trading_state,
+            account_provider=self.account_summary,
+            quotes_provider=quotes_provider,
+            risk_status_provider=self.risk.status,
+            candles_provider=lambda instrument, timeframe, limit: self.store.get_candles(
+                instrument, timeframe, limit=limit
+            ),
+            watchlist_provider=self.active_watchlist,
         )
         self.watchlist: list[str] = []
         self._feed: TicksFeed | None = None
@@ -277,6 +302,22 @@ class DeskService:
 
     def runner_reset(self) -> dict:
         return self.runner.reset()
+
+    # -- read-only intelligence -------------------------------------------
+    def intelligence_status(self) -> dict:
+        return self.intel.status()
+
+    def intelligence_reports(self, kind: str | None = None, limit: int = 20,
+                             include_content: bool = True) -> dict:
+        return self.intel.reports(kind=kind, limit=limit, include_content=include_content)
+
+    def intelligence_brief(self, use_llm: bool | None = None,
+                           timeframe: str | None = None) -> dict:
+        return self.intel.daily_brief(use_llm=use_llm, timeframe=timeframe)
+
+    def intelligence_review(self, limit: int = 50, use_llm: bool | None = None,
+                            timeframe: str | None = None) -> dict:
+        return self.intel.trade_review(limit=limit, use_llm=use_llm, timeframe=timeframe)
 
     def _details(self) -> dict:
         with self._account_lock:

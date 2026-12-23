@@ -10,7 +10,7 @@ from functools import partial
 from typing import Callable, Sequence
 
 from .data import Bar
-from .indicators import rolling_max, rolling_min, rolling_std, rsi, sma
+from .indicators import macd, rolling_max, rolling_min, rolling_std, rsi, sma, stochastic
 
 
 @dataclass(frozen=True)
@@ -146,6 +146,52 @@ def ts_momentum_signals(
     return signals
 
 
+def macd_trend_signals(
+    bars: Sequence[Bar], *, fast: int, slow: int, signal: int,
+) -> list[float]:
+    macd_line, signal_line, _ = macd(_closes(bars), fast=fast, slow=slow, signal=signal)
+    position = 0.0
+    signals: list[float] = []
+    for line, signal_value in zip(macd_line, signal_line):
+        if line is None or signal_value is None:
+            signals.append(0.0)
+            continue
+        if line > signal_value:
+            position = 1.0
+        elif line < signal_value:
+            position = -1.0
+        signals.append(position)
+    return signals
+
+
+def stochastic_mean_reversion_signals(
+    bars: Sequence[Bar], *, period: int, smooth: int, low: float, high: float,
+) -> list[float]:
+    values = stochastic(
+        [bar.high for bar in bars], [bar.low for bar in bars], _closes(bars),
+        period, smooth,
+    )
+    position = 0.0
+    signals: list[float] = []
+    for value in values:
+        if value is None:
+            signals.append(0.0)
+            continue
+        if position == 0.0:
+            if value <= low:
+                position = 1.0
+            elif value >= high:
+                position = -1.0
+        elif position > 0.0:
+            if value >= 50.0:
+                position = 0.0
+        else:
+            if value <= 50.0:
+                position = 0.0
+        signals.append(position)
+    return signals
+
+
 def buy_and_hold_signals(bars: Sequence[Bar]) -> list[float]:
     return [1.0] * len(bars)
 
@@ -196,5 +242,27 @@ def build_candidates() -> list[Candidate]:
                 {"lookback": lookback, "threshold_bps": threshold_bps},
                 partial(ts_momentum_signals, lookback=lookback, threshold_bps=threshold_bps),
             ))
+
+    for fast in (8, 12):
+        for slow in (21, 26):
+            for signal in (5, 9):
+                candidates.append(Candidate(
+                    "trend_macd", f"macd_{fast}_{slow}_{signal}",
+                    {"fast": fast, "slow": slow, "signal": signal},
+                    partial(macd_trend_signals, fast=fast, slow=slow, signal=signal),
+                ))
+
+    for period in (14,):
+        for smooth in (3,):
+            for low in (20.0, 25.0):
+                for high in (75.0, 80.0):
+                    candidates.append(Candidate(
+                        "meanrev_stochastic", f"stoch_{period}_{smooth}_{low:g}_{high:g}",
+                        {"period": period, "smooth": smooth, "low": low, "high": high},
+                        partial(
+                            stochastic_mean_reversion_signals, period=period, smooth=smooth,
+                            low=low, high=high,
+                        ),
+                    ))
 
     return candidates

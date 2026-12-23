@@ -11,6 +11,7 @@ from smart_trader.desk.service import DeskService
 from smart_trader.exness.config import Config
 from smart_trader.exness.errors import ApiError, ConfigError
 from smart_trader.exness.signing import TEST_VECTOR, load_signing_key
+from smart_trader.intelligence.config import IntelligenceSettings
 from smart_trader.risk.config import RiskSettings
 from smart_trader.runner.config import RunnerSettings
 from smart_trader.runner.strategies import load_strategy_specs
@@ -40,7 +41,8 @@ class FakeSession:
         raise AssertionError(f"unexpected path: {path_with_query}")
 
 
-def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None, runner_settings=None):
+def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None, runner_settings=None,
+                 intelligence_settings=None):
     session = FakeSession(responses)
     settings = DeskSettings(
         db_path=tmp_path / "desk.sqlite",
@@ -60,9 +62,15 @@ def make_service(tmp_path, responses, *, ttl=0.0, risk_settings=None, runner_set
     runner_settings = runner_settings or RunnerSettings(
         db_path=tmp_path / "runner.sqlite", report_path=tmp_path / "runner_report.md",
     )
+    intelligence_settings = intelligence_settings or IntelligenceSettings(
+        db_path=tmp_path / "intelligence.sqlite",
+        report_dir=tmp_path / "intel_reports",
+        model_dir=tmp_path / "models",
+        market_timeframe="H1",
+    )
     service = DeskService(
         config, settings, store=store, session=session, risk_settings=risk_settings,
-        runner_settings=runner_settings,
+        runner_settings=runner_settings, intelligence_settings=intelligence_settings,
     )
     return service, session, store
 
@@ -357,3 +365,59 @@ def test_runner_status_manual_run_report_and_reset(tmp_path):
     assert reset["positions"] == []
     assert service.runner_status()["decisions"] == []
     assert service.runner_status()["paper"]["stats"]["trades"] == 0
+
+
+def test_intelligence_status_brief_review_and_reports(tmp_path):
+    service, _, store = make_service(tmp_path, {
+        "/123456/account": ACCOUNT_RESPONSE,
+        "/snapshot": {
+            "account_state": {"balance": "3000", "equity": "3000", "used_margin": "0", "leverage": "2000"},
+            "orders": [], "positions": [],
+        },
+    })
+    rows = []
+    for item in hourly_candles(70):
+        ts = int(datetime.fromisoformat(item["time"].replace("Z", "+00:00")).timestamp())
+        rows.append({
+            "ts": ts, "open": float(item["open"]), "high": float(item["high"]),
+            "low": float(item["low"]), "close": float(item["close"]),
+            "volume": float(item["volume"]),
+        })
+    store.upsert_candles("EURUSD", "H1", rows)
+
+    status = service.intelligence_status()
+    assert status["enabled"] is True
+    assert status["advisory_only"] is True
+    assert status["reports"]["total"] == 0
+    assert status["models"] == []
+    assert status["llm"]["enabled"] is False
+
+    brief = service.intelligence_brief(use_llm=False)
+    assert brief["kind"] == "daily_brief"
+    assert brief["mode"] == "deterministic"
+    assert "EURUSD" in brief["content_md"]
+    assert "Advisory only." in brief["content_md"]
+    assert brief["context"]["account"]["equity"] == "3000"
+    assert "account_id" not in brief["context"]["account"]
+    assert brief["context"]["markets"][0]["instrument"] == "EURUSD"
+    path = tmp_path / "intel_reports" / f"{brief['context']['day']}_daily_brief.md"
+    assert path.exists()
+    assert brief["path"] == str(path)
+
+    listed = service.intelligence_reports(kind="daily_brief", limit=5, include_content=False)
+    assert listed["count"] == 1
+    assert "content_md" not in listed["reports"][0]
+
+    review = service.intelligence_review(limit=10, use_llm=False)
+    assert review["kind"] == "trade_review"
+    assert review["mode"] == "deterministic"
+    assert "Summary metrics" in review["content_md"]
+    assert service.intelligence_reports()["count"] == 2
+    assert service.intelligence_status()["reports"]["trade_review"] == 1
+
+    with pytest.raises(ConfigError, match="INTEL_LLM_ENABLED"):
+        service.intelligence_brief(use_llm=True)
+    with pytest.raises(ConfigError, match="timeframe"):
+        service.intelligence_review(timeframe="M7")
+    with pytest.raises(ConfigError, match="kind"):
+        service.intelligence_reports(kind="bogus")

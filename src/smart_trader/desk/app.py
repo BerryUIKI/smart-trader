@@ -206,6 +206,55 @@ def create_app(service: DeskService) -> FastAPI:
     def runner_report():
         return _trading_response(lambda: service.runner_report())
 
+    # -- read-only intelligence ---------------------------------------------
+    def _intel_options(payload: dict | None) -> tuple[bool | None, str | None]:
+        if payload is None:
+            return None, None
+        if not isinstance(payload, dict):
+            raise ConfigError("Request body must be a JSON object")
+        use_llm = payload.get("use_llm")
+        if use_llm is not None and not isinstance(use_llm, bool):
+            raise ConfigError("use_llm must be true or false")
+        timeframe = payload.get("timeframe")
+        if timeframe is not None and not isinstance(timeframe, str):
+            raise ConfigError("timeframe must be a string")
+        return use_llm, timeframe
+
+    @app.get("/api/intel/status")
+    def intel_status():
+        return _trading_response(lambda: service.intelligence_status())
+
+    @app.get("/api/intel/reports")
+    def intel_reports(
+        kind: str | None = Query(None, description="daily_brief or trade_review"),
+        limit: int = Query(20, ge=1, le=100),
+        include_content: bool = Query(True),
+    ):
+        return _trading_response(
+            lambda: service.intelligence_reports(
+                kind=kind, limit=limit, include_content=include_content,
+            )
+        )
+
+    @app.post("/api/intel/brief")
+    def intel_brief(payload: dict | None = Body(default=None)):
+        def call():
+            use_llm, timeframe = _intel_options(payload)
+            return service.intelligence_brief(use_llm=use_llm, timeframe=timeframe)
+
+        return _trading_response(call)
+
+    @app.post("/api/intel/review")
+    def intel_review(
+        payload: dict | None = Body(default=None),
+        limit: int = Query(50, ge=1, le=500),
+    ):
+        def call():
+            use_llm, timeframe = _intel_options(payload)
+            return service.intelligence_review(limit=limit, use_llm=use_llm, timeframe=timeframe)
+
+        return _trading_response(call)
+
     @app.websocket("/ws/trading")
     async def trading_ws(websocket: WebSocket):
         await websocket.accept()

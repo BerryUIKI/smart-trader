@@ -54,6 +54,18 @@
       last_error: null,
       report_path: '',
     },
+    intel: {
+      enabled: true,
+      advisory_only: true,
+      llm: { enabled: false, available: false, provider: 'anthropic', model: '', effort: '' },
+      limits: { lookback_bars: 120, market_timeframe: 'H1' },
+      reports: { total: 0, daily_brief: 0, trade_review: 0, latest_brief: null, latest_review: null },
+      models: [],
+      report_dir: '',
+      model_dir: '',
+      items: [],
+      selectedId: null,
+    },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -303,8 +315,15 @@
     if ($('count-strategies')) {
       $('count-strategies').textContent = String(((state.runner && state.runner.strategies) || []).length);
     }
+    if ($('count-intel')) {
+      $('count-intel').textContent = String(((state.intel && state.intel.reports) || {}).total || 0);
+    }
     if (tab === 'runner') {
       renderRunner(container);
+      return;
+    }
+    if (tab === 'intel') {
+      renderIntel(container);
       return;
     }
     if (!data && !tradingHasSnapshot()) {
@@ -499,6 +518,163 @@
       empty.className = 'empty';
       empty.textContent = 'No runner decisions yet.';
       container.appendChild(empty);
+    }
+  }
+
+  function intelButton(label, action, data) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'action-btn';
+    button.textContent = label;
+    button.dataset.action = action;
+    for (const [key, value] of Object.entries(data || {})) {
+      button.dataset[key] = value === null || value === undefined ? '' : String(value);
+    }
+    return button;
+  }
+
+  function renderIntel(container) {
+    const intel = state.intel || {};
+    const llm = intel.llm || {};
+    const reports = intel.reports || {};
+    const header = document.createElement('div');
+    header.className = 'runner-bar';
+    const info = document.createElement('span');
+    info.className = 'runner-info';
+    const llmState = llm.enabled
+      ? (llm.available ? `enabled (${llm.model || 'model'}, effort ${llm.effort || '—'})` : 'enabled but SDK unavailable')
+      : 'disabled (deterministic)';
+    info.textContent =
+      `Read-only intelligence · LLM: ${llmState} · Lookback: ${(intel.limits || {}).lookback_bars || '—'} bars ` +
+      `(${(intel.limits || {}).market_timeframe || '—'}) · Reports: ${reports.total || 0} ` +
+      `(briefs ${reports.daily_brief || 0}, reviews ${reports.trade_review || 0})`;
+    const actions = document.createElement('span');
+    actions.className = 'runner-actions';
+    const llmToggleLabel = document.createElement('label');
+    llmToggleLabel.className = 'intel-llm-toggle';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.id = 'intel-llm-toggle';
+    checkbox.disabled = !(intel.enabled && llm.enabled && llm.available);
+    checkbox.checked = !!(intel.enabled && llm.enabled && llm.available);
+    llmToggleLabel.append(checkbox, document.createTextNode('Use LLM'));
+    actions.append(
+      llmToggleLabel,
+      intelButton('Daily brief', 'intel-brief'),
+      intelButton('Trade review', 'intel-review'),
+    );
+    header.append(info, actions);
+    container.appendChild(header);
+    if (!intel.enabled) {
+      const note = document.createElement('div');
+      note.className = 'intel-note';
+      note.textContent = 'Intelligence is disabled. Set INTEL_ENABLED=1 to generate reports.';
+      container.appendChild(note);
+    }
+    if (llm.enabled && !llm.available) {
+      const note = document.createElement('div');
+      note.className = 'intel-note';
+      note.textContent =
+        'The optional anthropic package is not installed; reports fall back to deterministic output.';
+      container.appendChild(note);
+    }
+    const models = intel.models || [];
+    const modelSection = document.createElement('div');
+    modelSection.className = 'runner-section';
+    modelSection.textContent = `Promoted models (${models.length})`;
+    container.appendChild(modelSection);
+    if (models.length) {
+      container.appendChild(buildTable(
+        ['Instrument', 'TF', 'Horizon', 'Threshold', 'Promoted', 'Test Sharpe', 'Test return'],
+        models.map((model) => {
+          const test = ((model.promotion || {}).test) || {};
+          return [
+            model.instrument, model.timeframe, model.horizon, model.confidence_threshold,
+            model.promoted_at ? fmtUtc(model.promoted_at) : '—',
+            test.sharpe === undefined ? '—' : Number(test.sharpe).toFixed(2),
+            test.total_return === undefined ? '—' : `${(Number(test.total_return) * 100).toFixed(1)}%`,
+          ];
+        }),
+      ));
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No promoted ML models yet. Run python -m smart_trader.intelligence train.';
+      container.appendChild(empty);
+    }
+    const items = intel.items || [];
+    const reportsSection = document.createElement('div');
+    reportsSection.className = 'runner-section';
+    reportsSection.textContent = `Recent reports (${items.length})`;
+    container.appendChild(reportsSection);
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No intelligence reports yet. Use Daily brief or Trade review.';
+      return;
+    }
+    const selected = items.find((item) => String(item.id) === String(intel.selectedId)) || items[0];
+    container.appendChild(buildTable(
+      ['Time', 'Kind', 'Mode', 'Model', 'View'],
+      items.slice(0, 10).map((item) => [
+        item.generated_at, item.kind, item.mode, item.model || '—',
+        intelButton('View', 'intel-view', { id: item.id }),
+      ]),
+    ));
+    if (selected) {
+      const meta = document.createElement('div');
+      meta.className = 'intel-note';
+      meta.textContent =
+        `${selected.kind} · ${selected.generated_at} · mode ${selected.mode}` +
+        (selected.llm_error ? ` · LLM fallback: ${selected.llm_error}` : '') +
+        (selected.path ? ` · ${selected.path}` : '');
+      container.appendChild(meta);
+      const pre = document.createElement('pre');
+      pre.className = 'intel-report';
+      pre.textContent = selected.content_md || '';
+      container.appendChild(pre);
+    }
+  }
+
+  async function refreshIntel() {
+    try {
+      const [status, reports] = await Promise.all([
+        tradingRequest('/api/intel/status', { cache: 'no-store' }),
+        tradingRequest('/api/intel/reports?limit=10', { cache: 'no-store' }),
+      ]);
+      state.intel = { ...state.intel, ...(status || {}), items: (reports && reports.reports) || [] };
+      if ($('count-intel')) {
+        $('count-intel').textContent = String(((state.intel.reports) || {}).total || 0);
+      }
+      if (state.toolboxTab === 'intel') renderToolbox();
+    } catch (error) {
+      // Informational panel: keep the last known intelligence status.
+    }
+  }
+
+  async function runIntel(kind) {
+    const llm = state.intel.llm || {};
+    const toggle = $('intel-llm-toggle');
+    const useLlm = !!(toggle && toggle.checked && llm.enabled && llm.available);
+    setTicketMessage(kind === 'brief' ? 'Generating daily brief…' : 'Generating trade review…', 'ok');
+    try {
+      const url = kind === 'brief' ? '/api/intel/brief' : '/api/intel/review';
+      const data = await tradingRequest(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(useLlm ? { use_llm: true } : {}),
+      });
+      state.intel.selectedId = data.id ?? null;
+      const mode = data.mode === 'llm' ? `LLM (${data.model || 'model'})` : 'deterministic';
+      const fallback = data.llm_error ? ` · LLM fallback: ${data.llm_error}` : '';
+      setTicketMessage(
+        `${kind === 'brief' ? 'Daily brief' : 'Trade review'} saved · ${mode}${fallback}` +
+        (data.path ? ` · ${data.path}` : ''),
+        data.llm_error ? 'error' : 'ok',
+      );
+      await refreshIntel();
+    } catch (error) {
+      setTicketMessage(`Intelligence request failed: ${error.message || error}`, 'error');
     }
   }
 
@@ -988,6 +1164,12 @@
       else if (dataset.action === 'modify-order') await modifyOrderAction(dataset);
       else if (dataset.action === 'runner-run') await runRunnerNow();
       else if (dataset.action === 'runner-report') await writeRunnerReport();
+      else if (dataset.action === 'intel-brief') await runIntel('brief');
+      else if (dataset.action === 'intel-review') await runIntel('review');
+      else if (dataset.action === 'intel-view') {
+        state.intel.selectedId = Number(dataset.id);
+        renderToolbox();
+      }
     } catch (error) {
       setTicketMessage(`Request failed: ${error.message || error}`, 'error');
     }
@@ -1252,10 +1434,12 @@
     refreshRisk();
     refreshHistory();
     refreshRunner();
+    refreshIntel();
     setInterval(refreshAccount, ACCOUNT_REFRESH_MS);
     setInterval(refreshRisk, 5000);
     setInterval(refreshHistory, 5000);
     setInterval(refreshRunner, 10000);
+    setInterval(refreshIntel, 30000);
 
     try {
       const response = await fetch('/api/instruments');

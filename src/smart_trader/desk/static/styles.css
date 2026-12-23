@@ -243,6 +243,32 @@ table.data td { padding: 5px 10px; border-bottom: 1px solid rgba(35, 41, 54, 0.5
   background: var(--panel-2);
   border-bottom: 1px solid var(--border);
 }
+.intel-note {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  line-height: 1.4;
+}
+.intel-llm-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.intel-llm-toggle input { margin: 0; }
+.intel-report {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .action-btn {
   background: transparent;
   border: 1px solid var(--border);

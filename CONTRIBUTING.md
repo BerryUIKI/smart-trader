@@ -18,6 +18,10 @@ Exness Trading API v1.0.2.
   - The strategy runner defaults to paper mode (`RUNNER_MODE=paper`).
   - Pre-trade risk checks and the kill switch must not be bypassed.
   - Do not add code that silently enables live or demo order submission.
+  - The intelligence layer is advisory and read-only: it must never be in
+    the order path, LLM access stays disabled by default, and prompts must
+    not include credentials, account IDs, order/position IDs, or signed
+    headers.
 - Use a demo account for any manual integration testing. Do not run
   automated tests against real accounts or the live Exness environment.
 
@@ -50,8 +54,14 @@ Useful entry points:
 python -m smart_trader.desk --port 8123
 python -m smart_trader.runner status
 python -m smart_trader.runner once --wait-quotes 15
+python -m smart_trader.intelligence status
+python -m smart_trader.intelligence brief --no-llm
 python quant_research.py run --timeframe H4 --no-fetch --output-dir research_h4
 ```
+
+To work on the optional LLM narrative client, install the `llm` extra with
+`python -m pip install -e ".[dev,llm]"`. The deterministic briefs/reviews
+and the ML pipeline need no additional dependency.
 
 See [README.md](README.md) for configuration, and [CLAUDE.md](CLAUDE.md)
 for the architecture map and conventions.
@@ -61,11 +71,13 @@ for the architecture map and conventions.
 - There is no configured formatter, linter, or type checker. Match the
   style of the surrounding module: type hints where they clarify public
   APIs, short docstrings, and explicit error handling.
-- Keep the research package standard-library-only unless a new dependency
-  is clearly justified.
+- Keep the research package and the intelligence ML pipeline
+  standard-library-only unless a new dependency is clearly justified; the
+  Anthropic Python SDK is optional and confined to the LLM client.
 - Keep protocol concerns in `src/smart_trader/exness/`, business logic in
-  `desk/service.py`, `trading/`, `risk/`, `runner/`, and `data/`, and
-  presentation/argument parsing in the entry points and static UI.
+  `desk/service.py`, `trading/`, `risk/`, `runner/`, `intelligence/`, and
+  `data/`, and presentation/argument parsing in the entry points and static
+  UI. The intelligence service stays read-only and advisory.
 - Use `Decimal` for prices, volumes, and money calculations.
 
 ## Tests

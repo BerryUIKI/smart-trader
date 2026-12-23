@@ -6,7 +6,7 @@
 
 An intelligent trading desk built on the Exness Trading API v1.0.2, aiming to become an MT5-like terminal: multi-instrument quotes and charts, orders/positions/history, risk gates, backtesting, automated strategies, and rule / ML / LLM research support.
 
-Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, **Stage 2 (trading execution layer and opt-in order entry)**, **Stage 3 (risk gates, reconciliation, trading history, and kill switch)**, and **Stage 4 (strategy runner, paper broker, and forward-test reporting)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Stage 3 adds pre-trade risk gates (`smart_trader.risk`) with an audit trail and a file-based kill switch, order/deal history sync with cursor pagination into SQLite, and a reconciliation pass (pending operations, REST snapshot, recent history) that runs at desk startup and on demand. Stage 4 adds the `smart_trader.runner` package: a closed-bar strategy runner reusing the research strategies, ATR-based stops and risk-per-trade sizing, a SQLite paper broker for forward testing, signal-only dry-run mode, opt-in demo execution through `TradingService`, a per-intent decision audit, a daily Markdown report, and a CLI (`python -m smart_trader.runner`). Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`; runner execution defaults to simulated paper mode and requires explicit configuration. Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
+Current progress: **Stage 0 (engineering foundation)**, **Stage 1 (market-data desk)**, **Stage 2 (trading execution layer and opt-in order entry)**, **Stage 3 (risk gates, reconciliation, trading history, and kill switch)**, **Stage 4 (strategy runner, paper broker, and forward-test reporting)**, and **Stage 5 (read-only intelligence: advisory briefs/reviews, optional Claude narrative, offline ML research, and expanded strategies)**. The Exness protocol layer lives in the reusable package `smart_trader.exness` with unit tests and a mock end-to-end test; `exness_minimal.py` remains as the smoke script. Stage 1 adds a market-data layer (instrument catalog, H1/H4/D1 candle backfill and incremental sync into SQLite, live watchlist quotes) and a web terminal (`python -m smart_trader.desk`). Stage 2 adds the `smart_trader.trading` package: async-ACK order submissions with idempotency keys and a SQLite audit log, the Server Events transaction feed, local trading state, operation status polling, and an order ticket / position and order management in the desk. Stage 3 adds pre-trade risk gates (`smart_trader.risk`) with an audit trail and a file-based kill switch, order/deal history sync with cursor pagination into SQLite, and a reconciliation pass (pending operations, REST snapshot, recent history) that runs at desk startup and on demand. Stage 4 adds the `smart_trader.runner` package: a closed-bar strategy runner reusing the research strategies, ATR-based stops and risk-per-trade sizing, a SQLite paper broker for forward testing, signal-only dry-run mode, opt-in demo execution through `TradingService`, a per-intent decision audit, a daily Markdown report, and a CLI (`python -m smart_trader.runner`). Stage 5 adds the `smart_trader.intelligence` package: deterministic daily briefs and trade reviews built from local audits, runner/paper state, account summaries, quotes, and cached candles, with an optional Claude-authored narrative that stays advisory and never enters the order path; an offline ML pipeline (causal features, three-class logistic regression, validation-selected confidence thresholds, promotion gates, JSON model registry, and rolling walk-forward evaluation); and an expanded research indicator/strategy library (EMA, MACD, stochastic, ATR, `trend_macd`, `meanrev_stochastic`). The desk exposes the intelligence reports in an Insights tab. Trading is disabled by default and must be explicitly enabled with `DESK_TRADING_ENABLED=1`; runner execution defaults to simulated paper mode and requires explicit configuration. Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 ## Directory structure
 
@@ -27,8 +27,8 @@ src/smart_trader/data/       Market-data layer
   quotes.py                  QuoteStore and the reconnecting TicksFeed thread
 src/smart_trader/desk/       Desk (FastAPI app + static terminal)
   config.py                  DESK_* settings, including the trading switch
-  service.py                 DeskService: wires session, data layer, quotes, risk, trading, history, account summary
-  app.py                     FastAPI routes (market data, trading, risk) and WebSocket /ws/quotes, /ws/trading
+  service.py                 DeskService: wires session, data layer, quotes, risk, trading, history, runner, intelligence, account summary
+  app.py                     FastAPI routes (market data, trading, risk, runner, intelligence) and WebSocket /ws/quotes, /ws/trading
   static/                    Single-page terminal UI + vendored Lightweight Charts
   __main__.py                python -m smart_trader.desk entry point
 src/smart_trader/trading/    Trading execution layer
@@ -52,10 +52,19 @@ src/smart_trader/runner/     Strategy runner and paper forward testing
   runner.py                  StrategyRunner: per-bar evaluation, risk gates, paper/demo execution, reports
   report.py                  Markdown forward-test report renderer
   __main__.py                python -m smart_trader.runner once|loop|status|report|reset
-src/smart_trader/research/   Quantitative research package
+src/smart_trader/intelligence/ Advisory briefs, reviews, and offline ML research
+  config.py                  INTEL_* settings (reports, model registry, optional LLM)
+  service.py                 IntelligenceService: read-only context builders, briefs/reviews, LLM fallback
+  render.py                  Deterministic Markdown brief/review renderers and advisory footer
+  llm.py                     Optional Anthropic SDK client (no tools, sanitized prompts, refusal handling)
+  features.py                Causal feature vectors and forward-return labels
+  ml.py                      Logistic model training, gates, walk-forward, registry, ML reports/CSVs
+  store.py                   SQLite report history
+  __main__.py                python -m smart_trader.intelligence status|models|brief|review|train|walk-forward
+src/smart_trader/research/   Quantitative research package (cached candles, indicators, strategies, backtest, walk-forward)
 exness_minimal.py            Smoke script: discovery -> account -> candles -> ticks
 quant_research.py            Quantitative research entry point
-tests/                       pytest unit tests + mock e2e + desk API tests
+tests/                       pytest unit tests + mock e2e + desk API + intelligence tests
 doc/exness-api/              Local Exness API reference snapshot (OpenAPI + pages)
 ```
 
@@ -64,6 +73,8 @@ doc/exness-api/              Local Exness API reference snapshot (OpenAPI + page
 ```powershell
 python -m pip install -r requirements.txt
 ```
+
+For the optional Claude-authored narrative reports, install the `llm` extra with `python -m pip install -e ".[llm]"` (or `python -m pip install anthropic`). Deterministic briefs/reviews and the ML research pipeline work without it.
 
 Create `.env` in the repository root (key names are in `.env.example`; `.env` is ignored by `.gitignore`):
 
@@ -89,7 +100,8 @@ Open <http://127.0.0.1:8000> after the startup line is printed. The terminal sho
 - **Account bar**: balance, equity, used margin, free margin, margin level (derived), leverage, DEMO/REAL badge, account id.
 - **Market Watch**: live bid/ask/spread for the watchlist, pushed over WebSocket every 0.5 s from the ticks feed.
 - **Candlestick chart**: H1/H4/D1 tabs (default H1) backed by the local SQLite cache; the first load backfills history, later loads sync incrementally, and the in-progress bar is updated from live bids. The chart refreshes every 30 s.
-- **Toolbox**: Positions, Orders, Deals, History and Strategies tabs. Positions/Orders come from the live trading state once the Server Events snapshot has arrived (REST snapshot fallback before that). Deals are the locally cached deal history (synced at startup and by Reconcile). The History tab lists submitted operations; the Strategies tab is described below. Trading actions (Close position, Modify order, Cancel order) are enabled only when trading is enabled.
+- **Toolbox**: Positions, Orders, Deals, History, Strategies and Insights tabs. Positions/Orders come from the live trading state once the Server Events snapshot has arrived (REST snapshot fallback before that). Deals are the locally cached deal history (synced at startup and by Reconcile). The History tab lists submitted operations; the Strategies and Insights tabs are described below. Trading actions (Close position, Modify order, Cancel order) are enabled only when trading is enabled.
+- **Insights tab**: read-only intelligence status (promoted models, stored report counts, LLM availability), **Daily brief** and **Trade review** buttons, recent stored reports with **View**, and the selected Markdown report. LLM narratives remain opt-in via `INTEL_LLM_ENABLED=1`; reports are advisory only.
 - **New Order ticket**: market, limit and stop orders with volume bounds from instrument conditions, SL/TP (marked required when the risk gates require them) and comment. The submit button is disabled while `DESK_TRADING_ENABLED` is off or the kill switch is active; risk rejections are shown with their reasons.
 - **Header controls**: **Reconcile** polls pending operations, re-reads the REST snapshot and syncs recent order/deal history; **Kill switch** activates or deactivates the file-based emergency switch that blocks new orders while leaving close/cancel/SLTP actions allowed.
 - **Strategies tab**: runner status (mode, auto on/off, last run), paper account metrics (equity, return, drawdown, trades, win rate), configured strategies and their last closed-bar signal/action, open runner positions and recent decisions, with **Run now** (evaluate one pass) and **Write report** buttons.
@@ -143,6 +155,10 @@ Desk HTTP API:
 - `GET /api/runner/status` — runner configuration, strategy bar state, paper account stats and positions, recent decisions
 - `POST /api/runner/run` — evaluate one runner pass (closed-bar signals, sizing, risk gates, paper/demo execution)
 - `POST /api/runner/report` — write the Markdown forward-test report to `RUNNER_REPORT_PATH` and return its path and text
+- `GET /api/intel/status` — read-only intelligence status: enabled flag, LLM availability, report counts, promoted models, and paths
+- `GET /api/intel/reports?kind=daily_brief&limit=20&include_content=true` — stored intelligence reports, newest first (`kind`: `daily_brief` or `trade_review`; `limit` 1–100)
+- `POST /api/intel/brief` — generate and store a daily brief; optional JSON body `{"use_llm": true|false, "timeframe": "H1"}`
+- `POST /api/intel/review?limit=50` — generate and store a trade review; optional JSON body `{"use_llm": true|false, "timeframe": "H1"}`
 - `WS /ws/quotes` — pushes `{"type": "quotes", ...}` every 0.5 s
 - `WS /ws/trading` — pushes `{"type": "trading_state", ...}` every 0.5 s
 
@@ -166,7 +182,7 @@ python -m smart_trader.runner report                  # write and print the forw
 python -m smart_trader.runner reset --yes             # clear local paper account and runner state
 ```
 
-Strategies are configured as `SYMBOL:TIMEFRAME:FAMILY/NAME` (timeframe `H1`, `H4`, or `D1`; names come from `smart_trader.research.strategies.build_candidates()`, for example `EURUSD:H4:meanrev_rsi/rsi_21_30_80` or `XAUUSD:H4:trend_sma/sma_50_200`). Families: `trend_sma`, `breakout_donchian`, `meanrev_bollinger`, `meanrev_rsi`, `momentum_ts`. The research findings recommend treating H4 RSI(21, 30/80) as a lead only, not a proven strategy.
+Strategies are configured as `SYMBOL:TIMEFRAME:FAMILY/NAME` (timeframe `H1`, `H4`, or `D1`; names come from `smart_trader.research.strategies.build_candidates()`, for example `EURUSD:H4:meanrev_rsi/rsi_21_30_80` or `XAUUSD:H4:trend_sma/sma_50_200`). Families: `trend_sma`, `trend_macd`, `breakout_donchian`, `meanrev_bollinger`, `meanrev_rsi`, `meanrev_stochastic`, `momentum_ts`. The existing research findings recommend treating H4 RSI(21, 30/80) as a lead only, not a proven strategy.
 
 Modes (`RUNNER_MODE`):
 
@@ -193,6 +209,51 @@ The desk starts the runner loop automatically only when `RUNNER_ENABLED=1`; **St
 | `RUNNER_ATR_STOP_MULTIPLIER` | `2.0` | Stop distance = ATR × multiplier |
 | `RUNNER_TAKE_PROFIT_RR` | `2.0` | Take-profit distance = stop distance × RR |
 
+### Intelligence: advisory briefs, reviews, and ML research
+
+The `smart_trader.intelligence` package is **read-only and advisory**. `IntelligenceService` receives read interfaces to local audits, runner/paper state, account summaries, quotes, and cached candles — it holds no trading client and can never submit, modify, or cancel orders. Deterministic Markdown briefs and reviews are always generated first; the optional Claude narrative is layered on top and any LLM failure falls back to the deterministic report (recorded in `llm_error`). Reports are saved under `INTEL_REPORT_DIR` and recorded in `INTEL_DB_PATH`.
+
+```powershell
+python -m smart_trader.intelligence status
+python -m smart_trader.intelligence models
+python -m smart_trader.intelligence brief --no-llm
+python -m smart_trader.intelligence brief --timeframe H4 --json
+python -m smart_trader.intelligence review --limit 50 --no-llm
+```
+
+- **Daily brief**: account/exposure summary, open demo and paper positions, today's operations, risk-gate and runner decisions, kill-switch state, watchlist market metrics (short/long-bar change, SMA gap, RSI, ATR%, range position), quotes, and deterministic follow-up suggestions.
+- **Trade review**: recent operations and their statuses, risk-gate and runner decision summaries with rejection reasons, closed paper trades, cached demo deals, market context, and deterministic follow-up suggestions.
+- **Optional Claude narrative**: disabled by default (`INTEL_LLM_ENABLED=0`). When enabled (with `INTEL_LLM_API_KEY` or `ANTHROPIC_API_KEY`), `smart_trader.intelligence.llm` calls Claude through the official Anthropic Python SDK (`anthropic`) with no tools, server-side model fallback enabled, and a sanitized prompt that strips account, position, order, operation, and deal identifiers plus credentials. Every report ends with an advisory-only footer. Install the optional extra with `python -m pip install -e ".[llm]"`; the LLM client is never needed for deterministic reports or ML research.
+
+The offline ML pipeline (`features.py`, `ml.py`) trains per-instrument three-class softmax logistic regression models using only the standard library:
+
+- **Features** are causal from closed bars only: 1/4/24-bar returns, SMA20/SMA50 gaps, 20-bar volatility, RSI(14), Bollinger z-score, ATR(14)%, 20-bar range position, volume ratio, and candle body. Warm-up rows are skipped.
+- **Labels** are the sign of the forward close-to-close return over `--horizon` bars with a neutral band of `--label-threshold-bps`; training samples whose label extends past the training window are excluded.
+- **Evaluation**: train on the first window, select the confidence threshold on validation, and evaluate the test window once. Promotion requires minimum trade counts and Sharpe/return thresholds on both validation and test; accepted models are written atomically as JSON into `INTEL_MODEL_DIR` (`{INSTRUMENT}_{TIMEFRAME}_h{horizon}.json`). Walk-forward retrains per rolling fold and reports stability across folds. Promoted models are research artifacts; nothing automatically connects them to order execution or the strategy runner.
+
+```powershell
+python -m smart_trader.intelligence train --no-fetch --timeframe H4 --output-dir research_ml
+python -m smart_trader.intelligence train --no-fetch --timeframe H4 --no-promote
+python -m smart_trader.intelligence walk-forward --no-fetch --timeframe H4 \
+  --train-months 18 --validation-months 6 --test-months 6 --output-dir research_ml_walk_forward
+```
+
+Without `--no-fetch`, `train` and `walk-forward` top up the research candle cache from read-only Exness market-data endpoints using the same `--env-file`, `--cache-dir`, and `/limits` pacing as `quant_research.py`. `train` writes `ml_report.md` and `ml_summary.csv`; `walk-forward` writes `ml_walk_forward_report.md` and `ml_walk_forward.csv`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INTEL_ENABLED` | `1` | Master switch for intelligence reports (read-only when enabled) |
+| `INTEL_DB_PATH` | `data/intelligence.sqlite` | SQLite database for stored reports and metadata |
+| `INTEL_REPORT_DIR` | `data/intel_reports` | Markdown report output directory |
+| `INTEL_MODEL_DIR` | `data/models` | Promoted ML model registry directory |
+| `INTEL_LOOKBACK_BARS` | `120` | Closed bars requested per market in brief/review context |
+| `INTEL_TIMEFRAME` | `H1` | Default market-context timeframe (`H1`, `H4`, `D1`) |
+| `INTEL_LLM_ENABLED` | `0` | `1` enables the optional Claude narrative; deterministic reports are always available |
+| `INTEL_LLM_MODEL` | `claude-opus-5-6` | Anthropic model id used for narrative reports |
+| `INTEL_LLM_API_KEY` | unset | Anthropic API key; falls back to `ANTHROPIC_API_KEY` (never logged or committed) |
+| `INTEL_LLM_MAX_TOKENS` | `4096` | Maximum output tokens for narrative reports (256–16000) |
+| `INTEL_LLM_EFFORT` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max` |
+
 ## Tests
 
 ```powershell
@@ -212,9 +273,9 @@ GitHub Actions runs the test suite on Python 3.10, 3.11, and 3.12 plus the offli
 - `tests/test_store.py`: SQLite instrument/conditions/candle storage
 - `tests/test_candles.py`: candle backfill, limits pagination, boundary filtering, incremental sync, throttling
 - `tests/test_quotes.py`: quote store and ticks feed subscribe/reconnect against a local WebSocket server
-- `tests/test_desk_service.py`: desk settings, account summary derivation, stale cache fallback, risk status, kill switch, history/reconcile payloads, runner status/run/report/reset
+- `tests/test_desk_service.py`: desk settings, account summary derivation, stale cache fallback, risk status, kill switch, history/reconcile payloads, runner status/run/report/reset, intelligence status/brief/review/reports
 - `tests/test_desk_api.py`: FastAPI routes, static assets, WebSocket quote pushes (needs `httpx`)
-- `tests/test_desk_trading_api.py`: FastAPI trading, history, reconcile, risk and runner routes, error mapping, trading WebSocket
+- `tests/test_desk_trading_api.py`: FastAPI trading, history, reconcile, risk, runner, and intelligence routes, error mapping, trading WebSocket
 - `tests/test_trading_validation.py`: volume/price/decimal rules, order payload builders, idempotency keys
 - `tests/test_trading_client.py`: signed mutation requests, idempotency keys, close-position query params
 - `tests/test_trading_audit.py`: SQLite audit log record/update/list and persistence
@@ -231,7 +292,12 @@ GitHub Actions runs the test suite on Python 3.10, 3.11, and 3.12 plus the offli
 - `tests/test_runner_paper.py`: paper fills, idempotency, SL/TP marks, profit conversion, equity snapshots, stats, reset
 - `tests/test_runner.py`: runner paper/signal/demo flows, transient quote retries, kill-switch rejection, mark-to-market audit, report/reset, runner thread
 - `tests/test_runner_cli.py`: runner CLI status/report/reset/once commands
-- `tests/test_research_*.py`: research indicators, strategies, backtest, and data helpers
+- `tests/test_research_*.py`: research indicators (including EMA/MACD/stochastic/ATR), strategy candidates, backtest, and data helpers
+- `tests/test_intelligence_config.py`: `INTEL_*` defaults, overrides, validation, and API-key precedence
+- `tests/test_intelligence_llm.py`: Anthropic SDK request shape (no tools, server-side fallback), refusals, errors, and prompt builders
+- `tests/test_intelligence_briefing.py`: deterministic and LLM briefs/reviews, context sanitization, LLM fallback, report files/store
+- `tests/test_intelligence_ml.py`: causal features, labels, logistic training, threshold selection, promotion gates, registry, walk-forward reports
+- `tests/test_intelligence_cli.py`: offline CLI `status`, `models`, `brief`, `review`, `train`, and `walk-forward`
 
 ## Quantitative research
 
@@ -249,6 +315,7 @@ python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research
 - `run` tops up the cache first by default; add `--no-fetch` to use the local cache only.
 - `rolling` runs multi-fold rolling walk-forward validation. Defaults are an 18-month training window, 6-month validation window, 6-month test window, and 6-month step; each fold selects parameters using only that fold's train/validation data. Use `--anchored` for a growing training window or adjust `--train-months`, `--validation-months`, `--test-months`, and `--step-months`.
 - Initial reports and conclusions for H1/H4/D1 are in `research/FINDINGS.md` and `research*/strategy_report.md`; rolling results are in `research_rolling_h4/rolling_report.md` and `research_rolling_h1/rolling_report.md`.
+- The candidate grid includes SMA and MACD trend, Donchian breakout, Bollinger/RSI/stochastic mean reversion, and time-series momentum families (87 candidates across 7 families). Shared candle-universe loading lives in `smart_trader.research.universe` and is used by both `quant_research.py` and the intelligence CLI.
 - The current backtest does not model overnight swap, commission, or slippage and must not be used directly as a basis for live trading.
 
 ## Conventions
@@ -257,7 +324,8 @@ python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research
 - All timestamps are UTC.
 - Trading mutations are opt-in (`DESK_TRADING_ENABLED=1`), always carry an idempotency key, are correlated through `client_request_id` / `operation_id`, pass pre-trade risk gates, and are recorded in the local trading and risk audit tables. Never log signed headers or private keys.
 - The strategy runner is paper-first (`RUNNER_MODE=paper` or `signal`); `demo` mode requires explicit `RUNNER_MODE=demo` and `RUNNER_ENABLED=1`, and runner fills or decisions are simulation/audit output unless demo orders are confirmed through `TradingService`.
-- The kill switch (`data/KILL_SWITCH` by default) and the SQLite databases (`data/desk.sqlite` for desk/risk/history and `data/runner.sqlite` for paper/runner state) are local runtime state under the gitignored `data/` directory.
+- The intelligence layer is advisory and read-only: it holds no trading client, cannot submit/modify/cancel orders, keeps LLM access disabled by default, strips account/order/position identifiers and credentials before any LLM request, and falls back to deterministic reports on LLM errors. LLM narratives and ML models are research artifacts, not trading instructions or automatic execution logic.
+- Local runtime state lives under the gitignored `data/` directory: `data/desk.sqlite` (desk/risk/history), `data/runner.sqlite` (paper/runner state), `data/intelligence.sqlite` (reports), `data/intel_reports/` (Markdown reports), `data/models/` (promoted ML models), and the kill switch (`data/KILL_SWITCH` by default).
 - All documentation, comments, commit messages, and PR descriptions are written in English.
 
 ## Third-party material
@@ -269,7 +337,7 @@ python quant_research.py rolling --timeframe H4 --no-fetch --output-dir research
 
 SmartTrader is software for research, paper trading, and self-hosted execution through the Exness API. It is not affiliated with, endorsed by, or sponsored by Exness. "Exness" and related marks belong to their respective owners.
 
-Trading leveraged foreign exchange, metals, indices, and crypto carries a high risk of loss. Nothing in this repository is investment advice or a recommendation to trade. Research results and backtests are in-sample or walk-forward simulations that do not model swap, commission, or slippage beyond quoted spreads, and past performance does not guarantee future results.
+Trading leveraged foreign exchange, metals, indices, and crypto carries a high risk of loss. Nothing in this repository is investment advice or a recommendation to trade. Research results and backtests are in-sample or walk-forward simulations that do not model swap, commission, or slippage beyond quoted spreads, and past performance does not guarantee future results. LLM-generated narratives can be incomplete or wrong; verify them against the underlying data and never treat them as instructions to trade.
 
 You are responsible for your own credentials, account settings, and orders:
 
@@ -285,7 +353,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and pull request gu
 ## License
 
 SmartTrader is released under the [Apache License 2.0](LICENSE).
-
-## License
-
-[Apache License 2.0](LICENSE)

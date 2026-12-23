@@ -68,8 +68,10 @@ def test_index_and_static_assets_served():
         index = client.get("/")
         assert index.status_code == 200
         assert "SmartTrader" in index.text
+        assert "Insights" in index.text
         script = client.get("/static/app.js")
         assert script.status_code == 200 and "connectQuotes" in script.text
+        assert "renderIntel" in script.text and "refreshIntel" in script.text
         styles = client.get("/static/styles.css")
         assert styles.status_code == 200 and ".topbar" in styles.text
         vendor = client.get("/static/vendor/lightweight-charts.standalone.production.js")

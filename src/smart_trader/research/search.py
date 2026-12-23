@@ -248,8 +248,8 @@ def render_report(
         "",
         "## Candidate strategies and selection rule",
         "",
-        "Candidate families: SMA trend crossover, Donchian channel breakout, Bollinger mean "
-        "reversion, RSI mean reversion, and time-series momentum.",
+        "Candidate families: SMA and MACD trend following, Donchian channel breakout, "
+        "Bollinger and stochastic mean reversion, RSI mean reversion, and time-series momentum.",
         "Within each family, candidates are ranked on the training set by cross-instrument mean "
         "Sharpe and the top 3 form the shortlist; on the validation set (using only candidates "
         "shortlisted during training) one candidate is chosen by mean Sharpe; the test set is used "

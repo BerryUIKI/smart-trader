@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Read-only intelligence layer (`smart_trader.intelligence`): deterministic
+  and optional Claude-narrative daily briefs and trade reviews built from
+  local audits, runner/paper state, account summary, quotes, and cached
+  candles; Markdown reports and SQLite history; CLI (`python -m
+  smart_trader.intelligence status|models|brief|review`); desk API routes
+  and Insights tab. The intelligence service has no trading client and can
+  never place, modify, or cancel orders; LLM access is disabled by default
+  and receives sanitized context without account, order, position, or
+  credential identifiers.
+- Offline ML research pipeline: causal technical features, forward-return
+  three-class labels, deterministic softmax logistic regression implemented
+  with the standard library, validation-selected confidence thresholds,
+  single-use test evaluation, promotion gates, JSON model registry, and
+  rolling walk-forward evaluation (`python -m smart_trader.intelligence
+  train|walk-forward`).
+- Optional `llm` extra in `pyproject.toml` (Anthropic Python SDK) for
+  narrative reports; deterministic reports and the ML pipeline need no
+  extra dependency.
+- Expanded research indicator and strategy library: EMA, MACD, stochastic,
+  and ATR indicators plus `trend_macd` and `meanrev_stochastic` candidate
+  families (87 candidates across 7 families).
+
+### Changed
+
+- Shared candle-universe loading for `quant_research.py` and the
+  intelligence CLI moved into `smart_trader.research.universe`.
+
 ## [0.1.0] - 2026-12-23
 
 First public open-source release.

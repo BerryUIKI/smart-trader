@@ -19,6 +19,8 @@ keywords = [
     "backtesting",
     "risk-management",
     "quantitative-research",
+    "machine-learning",
+    "technical-analysis",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -40,6 +42,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
+llm = ["anthropic>=1.0"]
 
 [project.urls]
 Homepage = "https://github.com/BerryUIKI/smart-trader"
